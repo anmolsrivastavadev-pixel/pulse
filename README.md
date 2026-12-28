@@ -52,9 +52,19 @@ blood build -o Pulse
 
 ## Source language
 
-The main branch has 56 Blood source and test files and six Blood package descriptors. There are no JavaScript files, npm packages or embedded browser scripts in the native app. It uses system frameworks, the Blood runtime and packages, and platform tools such as curl. The local host renders HTML and CSS. The online archive is a separate external service.
+The main branch has 57 Blood source and test files and seven Blood package descriptors, including the source checker. There are no JavaScript files, npm packages or embedded browser scripts in the native app. It uses system frameworks, the Blood runtime and packages, and platform tools such as curl. The local host renders HTML and CSS. The online archive is a separate external service.
 
-[GitHub Linguist](https://github.com/github-linguist/linguist/blob/main/docs/overrides.md#detectable) cannot label an unregistered language. Verify the checkout with Git. The first command counts Blood files including descriptors. The second should produce no paths.
+[GitHub Linguist](https://github.com/github-linguist/linguist/blob/main/docs/overrides.md#detectable) cannot label an unregistered language. The [source checker](tools/source-check) counts tracked Blood source, package descriptors and support files, and exits with a failure if it finds an unclassified path. It checks filenames only. Run it from a Git checkout with Blood installed.
+
+```sh
+cd tools/source-check
+blood check
+blood test
+blood build -o /tmp/pulse-source-check
+/tmp/pulse-source-check
+```
+
+To check the same tree from the repository root without Blood, count Blood files and look for JavaScript paths. The second command should produce no paths.
 
 ```sh
 git ls-files '*.blood' | wc -l

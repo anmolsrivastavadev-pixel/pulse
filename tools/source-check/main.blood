@@ -1,0 +1,52 @@
+namespace sourcecheck
+
+// Classify tracked paths only. Review unknown types instead of ignoring them.
+enum Kind { Source, Descriptor, Support, Review }
+fn classify(path: str) -> Kind {
+    if path == "package.blood" || path.ends_with("/package.blood") { return .Descriptor }
+    if path.ends_with(".blood") { return .Source }
+    if path == "LICENSE" || path == "notices/LICENSE" || path == "notices/UNICODE-LICENSE.txt" ||
+        path == "native/mobile/android/LICENSE-jni" || path == ".gitignore" || path == ".gitattributes" { return .Support }
+    for suffix in [".md","/package.lock","/.gitignore","/.gitattributes",".png",".icns",".plist",".xml"] {
+        if path.ends_with(suffix) { return .Support }
+    }
+    if path.starts_with("native/deploy/") && (path.ends_with(".service") || path.ends_with(".yml")) { return .Support }
+    .Review
+}
+
+pub fn main() -> u8 {
+    provide {std.sys.Host} {
+        let cmd = std.sys.command("git")
+        cmd.args = ["ls-files","--full-name","--",":/"]
+        let result = std.sys.Process.run(cmd) ?? return 2
+        if !(result.status is .Code {code} && code == 0) { return 2 }
+        let sources: u64 = 0
+        let packages: u64 = 0
+        let other: u64 = 0
+        let review: u64 = 0
+        for path in result.stdout.lines() {
+            if path == "" { continue }
+            match classify(path) {
+                .Source => sources += 1
+                .Descriptor => packages += 1
+                .Support => other += 1
+                .Review => {
+                    std.sys.Stdio.eprintln("Review file type · $path")
+                    review += 1
+                }
+            }
+        }
+        if (try std.sys.Stdio.write_out("$sources Blood source files · $packages package descriptors · $other support files · $review unclassified\n")) is .Err(_) { return 2 }
+        if sources == 0 || packages == 0 || review != 0 { return 1 }
+        0
+    }
+}
+
+test "includes native and test source and detects unexpected implementation files" {
+    assert classify("native/pulse/archive.blood") is .Source
+    assert classify("tools/source-check/package.blood") is .Descriptor
+    assert classify("native/pulse/package.lock") is .Support
+    for path in ["app.js","browser.MJS","demo.blood.js","demo.ts","client/package.json","bin/site.wasm","client.cpp","index.html"] {
+        assert classify(path) is .Review
+    }
+}

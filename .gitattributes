@@ -1,0 +1,5 @@
+*.blood text eol=lf
+*.lock text eol=lf
+*.md text eol=lf
+*.icns binary
+*.png binary
