@@ -3,6 +3,7 @@ namespace pulse
 fn lower(t: str) -> str { std.text.ascii_lower_str(t) }
 fn digest(t: str) -> str { std.enc.hex_32(std.crypto.sha256(t)) }
 fn remote_root() -> str needs {std.sys.Env} {
+    if (std.sys.Env.var("ANDROID_ROOT") ?? "") != "" && std.os.target() is .Linux { return "/data/data/chat.pulse.blood.preview/files" }
     let base = std.sys.Env.var(if std.os.target() is .Windows { "LOCALAPPDATA" } else { "HOME" }) ?? ""
     if base == "" { return "" }
     "$base/.pulse-blood"
@@ -80,69 +81,6 @@ fn remote_feed(mut c: Client) {
     let lines = rows.slice(start,rows.len())
     c.log = if lines.is_empty() { "No messages in this channel yet." } else { std.text.join(lines,"\r\n\r\n") }
 }
-fn remote_step(mut c: Client,mut job: Job,event: u64,secret: str,input: str) -> bool needs {std.sys.Clock,std.sys.Fs,std.sys.Random,std.sys.Env,std.sys.Threads,std.sys.Process} {
-    let clear = false
-    if event == 1 && c.remote.secret != "" {
-        if !(job is .Idle) { c.note = "Wait for sync before disconnecting."; return false }
-        c.remote = Online {}; c.title = "Pulse   /   Connect"; c.note = "Disconnected"; c.log = "Enter your invite and display name to reconnect."
-        return true
-    }
-    if event == 1 {
-        if !remote_open(mut c,secret,input.trim()) { return false }
-        remote_feed(mut c); clear = true
-    }
-    if event == 2 || event == 3 {
-        c.remote.due = 0; c.remote.idle_reads = 0
-        let n = c.remote.club.board.channels.len()
-        c.pos = if event == 2 { (c.pos+n-1)%n } else { (c.pos+1)%n }
-        c.remote.channel = c.remote.club.board.channels[c.pos].clone()
-        remote_feed(mut c)
-    }
-    if event == 4 {
-        clear = remote_send(mut c.remote,input.trim())
-        if !clear { c.note = "Check sync status, permissions and the 3000 byte limit."; return false }
-    }
-    let done = match job { .Running(t) => std.sys.Thread.is_finished(t), .Idle => false }
-    if done {
-        let raw = match move job { .Running(t) => std.sys.Thread.join(move t), .Idle => "" }
-        job = .Idle
-        let mode = c.remote.busy.clone()
-        c.remote.busy = ""
-        let ok = false
-        let club = c.remote.club.owner != ""
-        let path = remote_path(c.remote)
-        if mode == "send" {
-            ok = (std.json.decode<Receipt>(raw) ?? Receipt {saved:0}).saved == 1
-            if ok {
-                if !club {
-                    let _ = c.remote.pending.remove(0) ?? return false
-                    let _ = save("$path.pending",std.json.encode(c.remote.pending))
-                }
-                begin_transfer(mut c.remote,mut job,"latest")
-            }
-        } else if club {
-            let n = c.remote.club.saved.len()
-            ok = club_page(mut c.remote,raw)
-            if ok && c.remote.club.before == "" { if n == c.remote.club.saved.len() { c.remote.idle_reads += 1 } else { c.remote.idle_reads = 0 } }
-            if ok && n != c.remote.club.saved.len() {
-                if save("$path.recent",std.json.encode(c.remote.club.saved)) { let _ = save("$path.pending",std.json.encode(c.remote.pending)) }
-            }
-        } else {
-            ok = absorb(mut c.remote,raw,false)
-            if ok && c.remote.cached != digest(raw) && save("$path.recent",raw) { c.remote.cached = digest(raw) }
-        }
-        if !ok { c.remote.club.before = ""; c.remote.club.pages.clear(); c.remote.status = "Offline · retrying" }
-        c.remote.due = millis_now()+if club { club_delay(c.remote,ok) } else if !ok { 18000 } else if !c.remote.pending.is_empty() || c.remote.club.before != "" { 0 } else { 10000 }
-        remote_feed(mut c)
-    }
-    if job is .Idle && millis_now() >= c.remote.due {
-        let op = if c.remote.club.before != "" { "backfill" } else if c.remote.pending.is_empty() { "latest" } else { "send" }
-        begin_transfer(mut c.remote,mut job,op)
-    }
-    c.note = "${c.remote.name}    ·    ${c.remote.status}    ·    ${c.remote.pending.len()} pending"
-    clear
-}
-
 test "a cloud desktop can show a signed community without a running local host" {
     let c = Client {addr:LOCAL,ca:""}
     let issuer = digest("test issuer")

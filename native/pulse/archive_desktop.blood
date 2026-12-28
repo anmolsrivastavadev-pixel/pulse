@@ -1,0 +1,42 @@
+namespace pulse
+
+// No bearer credentials, message content or invite keys in process arguments.
+fn history_post(secret: str,payload: str,permit: str = "") -> str needs {std.sys.Process} {
+    let cap = history_key(secret,"history-access-v2")
+    if cap.len() != 32 || payload.len() > 16000 { return "" }
+    let exe = if std.os.target() is .Windows { "C:/Windows/System32/curl.exe" } else { "/usr/bin/curl" }
+    let cmd = std.sys.command(exe)
+    let url = if permit == "" { HISTORY_API } else { CLUB_API }
+    cmd.args = ["-q","--fail","--silent","--proto","=https","--max-time","12","--max-filesize","1048576","--config","-",url]
+    cmd.timeout_ns = 15000000000
+    let token = std.enc.hex_str(cap)
+    let json = std.json.encode(payload)
+    let data = "header = \"Origin: https://anmolsrivastavadev-pixel.github.io\"\nheader = \"Content-Type: application/json\"\nheader = \"Authorization: Bearer $token\"\ndata-binary = $json\n"
+    if permit != "" {
+        if !hex_token(permit,128) { return "" }
+        let parcel = std.json.encode(CloudParcel {access:access_token(secret),permit:permit.clone(),data:payload.clone()})
+        data = "header = \"Content-Type: application/json\"\ndata-binary = ${std.json.encode(parcel)}\n"
+    }
+    let child = std.sys.spawn_stdin(cmd) ?? return ""
+    if (try child.write_all(data)) is .Err(_) { std.sys.PipeChild.abort(move child); return "" }
+    let result = std.sys.PipeChild.close(move child) ?? return ""
+    if result.status is .Code {code} && code == 0 { return result.stdout.clone() }
+    ""
+}
+
+struct Transfer { secret: str, payload: str, permit: str }
+enum Job { Idle, Running(std.sys.Thread<str>) }
+fn finish_job(move j: Job) {
+    match move j { .Idle => (), .Running(t) => { let _ = std.sys.Thread.join(move t) } }
+}
+fn do_transfer(move q: Transfer) -> str needs {std.sys.Process} { history_post(q.secret,q.payload,q.permit) }
+fn begin_transfer(mut o: Online,mut j: Job,kind: str) needs {std.sys.Threads,std.sys.Process} {
+    if o.secret == "" || !(j is .Idle) || kind == "older" && o.older == "" { return }
+    let data = if kind == "send" { std.json.encode(Batch {op:"append",rows:[o.pending[0].clone()]}) }
+        else { std.json.encode(Fetch {before: if kind == "older" { o.older.clone() } else if kind == "backfill" { o.club.before.clone() } else { "0" }}) }
+    let q = Transfer {secret:o.secret.clone(),payload:move data,permit:o.club.permit.clone()}
+    match std.sys.Thread.spawn(move q,{move item => do_transfer(move item)}) {
+        .Ok(t) => { finish_job(move j); j = .Running(move t); o.busy = kind.clone() }
+        .Err(_) => o.status = "Unable to start the download. Try Refresh."
+    }
+}

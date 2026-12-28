@@ -2,13 +2,21 @@
 
 Treat this as experimental software. Neither Pulse nor its encryption implementation has had an independent security audit. Use disposable accounts and low-sensitivity conversations.
 
-## Signed desktop communities
+## Signed communities
 
 Community invites grant read access to every channel and historical version in the encrypted log. Roles, locks, hide actions and mutes are app-level controls. A hidden message persists in earlier events. Someone with a code can forward it, impersonate a display name with a different signing key, bypass the interface or consume the available quota. Move to a new community if a code leaks.
 
 The app signs an event with the device's Ed25519 key and encrypts it with AES-GCM before sending it to the Blood service. The service checks the community permit, stores ciphertext and assigns ordering. It can observe timing, sizes, access tokens, identifiers and addresses. The app trusts server ordering. This design has no forward secrecy or recovery for a lost owner signing key. Short device labels help compare senders but do not establish real-world identity.
 
-The operator Mac stores its issuer key as a private file in the Pulse Blood data directory. Mac signing keys and saved codes use Keychain. The profile list can include community titles. Windows and Linux use local signing key files in the user's private profile directory. Protect those files and your OS account. A copied code, clipboard history, private key or unlocked session may grant access. Calls open a separate browser room with a channel-specific link. No community history is sent to that web room.
+The operator Mac stores its issuer key as a private file in the Pulse Blood data directory. Mac signing keys and saved codes use Keychain. The profile list can include community titles. Windows and Linux use local signing key files in the user's private profile directory. Protect those files and your OS account. A copied code, clipboard history, private key or unlocked session may grant access. Android and iOS store the signing key and encrypted cache in the app sandbox. Reopening the room needs its full code. Backups or another person with device access may expose these files.
+
+## Direct Mac calls
+
+Only accept calls from people you trust. Check the device key through a separate trusted channel. Direct calls disclose IP addresses to the other participant. The client contacts Google's STUN server to discover a public route. A peer may learn local network addresses too. No TURN relay is configured.
+
+The community archive carries signed offers, replies and encrypted ICE descriptions. All invite holders can observe call participants and timing. The two devices derive direction-specific keys from fresh X25519 key pairs with HKDF-SHA256. The call identifier and participating device identifiers bind the keys to the session. ICE descriptions and media use AES-GCM with distinct nonce fields. The receiver discards invalid packets, replays and incomplete frames. The archive does not carry audio or video. This protocol has no independent security review. The app does not verify a real-world identity or guarantee secure erasure.
+
+The separate browser call buttons open a channel-specific web room. The browser receives its room secret. Anyone with the community code can derive that link. The browser edition has its own calling and encryption model. No community history is sent to that web room.
 
 ## Legacy web invite rooms
 

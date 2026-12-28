@@ -1,13 +1,15 @@
-# Pulse Blood 0.14.0 · Release checks
+# Pulse Blood 0.15.0 · Release checks
 
 ## Online communities
 
 The live Blood archive on Vercel and the older web rooms can operate independently of the owner’s Mac. The table below describes the separate profile server and longer-term release goals.
 
-- The Mac package passed 53 tests with local TLS, synthetic media, silent output, live web history, cloud community sync and an isolated offline queue enabled. A guest posted to a signed channel and a fresh client recovered that post without an active owner session.
+- The Mac package passed 57 tests with local TLS, synthetic media, silent output, live web history, cloud community sync and an isolated offline queue enabled. A guest posted to a signed channel and a fresh client recovered that post without an active owner session.
 - Four backend tests passed. The live service rejected an invalid permit. An overlapping-write test retained all three confirmed writes and returned a conflict for the fourth.
 - Both assembled desktop clients passed four model and protocol tests on the Mac and cross-compiled for x64. Physical Windows and Linux runtime tests are still needed.
-- Mobile community clients, native internet media relay, server-enforced community access controls, independent audit and guaranteed availability are outside this preview.
+- Android and iOS exchanged signed messages in an isolated live community. Each emulator displayed both messages with no pending deliveries. Four shared protocol and worker tests passed for each staged phone package on the Mac. The iOS host test excludes the UIKit launch entry. The simulator test used an injected disposable invite. No real conversation or signing secret is shipped in the binaries.
+- A Mac test exchanged three signed setup events through the online archive, established local ICE, verified muted defaults and hung up. Local agents exchanged synthetic audio and fragmented video bytes. Tests also covered tampering, reordered fragments, stale invitations, blocked peers and replay rejection. Set PULSE_ICE_TEST=1 to enable local transport tests. PULSE_CALL_TEST=1 additionally needs PULSE_TEST_ISSUER and an empty PULSE_TEST_CLUB_DIR. This consumes hosted archive operations.
+- Native mobile calling, a media relay, server-enforced community access controls, independent audit and guaranteed availability are outside this preview.
 
 
 On a Mac, open Pulse, pick your name and choose **Try a chat**. This works offline. It creates a conversation with a built-in bot visible only to your profile through the app. Other people on the internet cannot reach this Mac through Pulse’s default settings.
@@ -19,7 +21,7 @@ On a Mac, open Pulse, pick your name and choose **Try a chat**. This works offli
 | Hosting | Local host, certificate-based remote connections, a private Linux service example, offline backup and restore | Public domain, trusted public certificate, managed hosting, replication and failover |
 | Calls | Mac audio, camera and screen paths, adaptive JPEG streaming and single-path echo cancellation | Calls across physical devices, speaker and room testing, mobile calls and congestion tuning |
 | Security | Browser authenticator codes, email verification queue, optional shared-key encrypted text between two Macs | Live mail server setup, comprehensive account protection, audited encryption and independent review |
-| Mobile | Android test APK, iOS Simulator build, unsigned iPhone build, opt-in Apple sandbox push registration and delivery code | Physical devices, signed Apple provisioning, live push tests, Android push and store releases |
+| Mobile | Android and iOS native text clients, signed test APK, simulator and unsigned iPhone builds | Physical devices, signed Apple provisioning, mobile push and store releases |
 | Desktop | Mac app, Win32 and GTK 3 text chat clients, portable hosts | Native Windows and Linux runtime tests, full client features and distribution signing |
 | Gaming | Opt-in Mac game recognition and floating status window | Live game compatibility checks, exclusive full-screen support, other platforms |
 | Bots | Owner portal, OAuth device authorization, scoped posting and polling for new messages | Additional events, reliable replay across deletions, outbound event delivery, public app review |
@@ -46,5 +48,5 @@ On a Mac, open Pulse, pick your name and choose **Try a chat**. This works offli
 
 ### Release boundary
 
-The application logic and platform bindings are Blood. The web interface is generated HTML and CSS. OS frameworks provide the UI and devices. Optional mail and push delivery use system tools. The [Blood project](https://blood-lang.org/) flags its cryptography and TLS as unaudited. Use test accounts on trusted networks. No public service, production certificate, independent audit or store approval is included.
+The application logic and platform bindings are Blood. The web interface is generated HTML and CSS. OS frameworks provide the UI and devices. Optional mail and push delivery use system tools. The [Blood project](https://blood-lang.org/) flags its cryptography and TLS as unaudited. Use test accounts on trusted networks. The public community archive is separate from the profile server. The profile server has no public deployment or production certificate included. Independent audit and store approval remain open.
 

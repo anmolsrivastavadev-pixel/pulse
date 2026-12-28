@@ -106,6 +106,9 @@ fn apply_event(mut b: Board,owner: str,e: ClubEvent) -> bool {
     if !b.channels.contains(e.channel) { return false }
     if e.op == "lock" && staff { switch_tag(mut b.locked,e.channel); return true }
     if b.locked.contains(e.channel) && !staff { return false }
+    if e.op == "dial" || e.op == "answer" || e.op == "route" || e.op == "bye" {
+        return hex_token(e.target,64) && e.target != e.author && !b.locked.contains(e.channel) && !b.muted.contains(e.target)
+    }
     if e.op == "post" {
         if e.text.trim() == "" { return false }
         if e.target != "" {

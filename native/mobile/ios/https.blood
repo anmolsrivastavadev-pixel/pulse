@@ -1,0 +1,41 @@
+namespace pulse
+
+// Run exclusively on the private session thread. Foundation supplies the
+// device TLS trust store. No certificate or hostname overrides.
+layer MobileNetwork: PhoneNetwork needs {Kit} {
+    fn post(secret: str,payload: str,permit: str) -> str {
+        if !hex_token(secret,64) || payload.len() > 16000 { return "" }
+        let pool = Kit.pool()
+        defer Kit.drain(pool)
+        let url = Kit.one(Kit.cls(c"NSURL"),Kit.sel(c"URLWithString:"),string(if permit == "" { HISTORY_API } else { CLUB_API }))
+        let req = Kit.one(Kit.cls(c"NSMutableURLRequest"),Kit.sel(c"requestWithURL:"),url)
+        let _ = Kit.one(req,Kit.sel(c"setHTTPMethod:"),ns(c"POST"))
+        let _ = Kit.one(req,Kit.sel(c"setHTTPShouldHandleCookies:"),0)
+        let _ = Kit.scalar(req,Kit.sel(c"setTimeoutInterval:"),12.0)
+        let set = Kit.sel(c"setValue:forHTTPHeaderField:")
+        let _ = Kit.two(req,set,ns(c"application/json"),ns(c"Content-Type"))
+        let body = payload.clone()
+        if permit == "" {
+            let token = std.enc.hex_str(history_key(secret,"history-access-v2"))
+            let _ = Kit.two(req,set,ns(c"https://anmolsrivastavadev-pixel.github.io"),ns(c"Origin"))
+            let _ = Kit.two(req,set,string("Bearer $token"),ns(c"Authorization"))
+        } else {
+            if !hex_token(permit,128) { return "" }
+            body = std.json.encode(CloudParcel {access:access_token(secret),permit:permit.clone(),data:payload.clone()})
+        }
+        let data = Kit.one(string(body),Kit.sel(c"dataUsingEncoding:"),4)
+        let _ = Kit.one(req,Kit.sel(c"setHTTPBody:"),data)
+        let reply = Kit.three(Kit.cls(c"NSURLConnection"),Kit.sel(c"sendSynchronousRequest:returningResponse:error:"),req,0,0)
+        let n = Kit.send(reply,Kit.sel(c"length"))
+        if n == 0 || n > 1048576 { return "" }
+        let raw = Vec.filled<u8>(n,0)
+        Kit.bytes(reply,Kit.sel(c"getBytes:length:"),mut raw.items.slice_mut(0,n))
+        let b = std.bytes.Bytes.new()
+        b.push_bytes(raw)
+        b.to_str() ?? ""
+    }
+}
+@c_fn("pulse_worker")
+pub fn worker(arg: u64) -> u64 {
+    provide {Bridge,std.sys.Host,Kit,MobileNetwork} { run_phone(arg) }
+}

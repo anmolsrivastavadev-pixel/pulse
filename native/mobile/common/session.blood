@@ -1,0 +1,59 @@
+namespace pulse
+
+fn phone_action(mut c: Client,m: Input) -> bool needs {std.sys.Clock,std.sys.Env,std.sys.Fs,std.sys.Random} {
+    if m.action == 1 {
+        if c.remote.secret != "" { c = Client {log:"Disconnected. Enter an invite and a name to join again."}; return true }
+        if !remote_open(mut c,m.invite.trim(),m.body.trim()) { return false }
+        remote_feed(mut c)
+        return true
+    }
+    if c.remote.secret == "" { return false }
+    if m.action == 2 || m.action == 3 {
+        let n = c.remote.club.board.channels.len()
+        c.pos = if m.action == 2 { (c.pos+n-1)%n } else { (c.pos+1)%n }
+        c.remote.channel = c.remote.club.board.channels[c.pos].clone()
+        remote_feed(mut c)
+    }
+    if m.action == 4 {
+        if !remote_send(mut c.remote,m.body.trim()) { c.note = "Check sync, permissions and message length."; return false }
+        c.note = "Sending…"
+        return true
+    }
+    if m.action == 5 { c.note = "Refreshing…" }
+    false
+}
+fn sync_phone_rows(mut o: Online) -> bool needs {PhoneNetwork,std.sys.Fs,std.sys.Env} {
+    let path = remote_path(o)
+    let club = o.club.owner != ""
+    if o.club.before == "" && !o.pending.is_empty() {
+        let batch = Batch {op:"append",rows:[o.pending[0].clone()]}
+        let raw = PhoneNetwork.post(o.secret,std.json.encode(batch),o.club.permit)
+        if (std.json.decode<Receipt>(raw) ?? Receipt {saved:0}).saved != 1 { return false }
+        if !club {
+            let _ = o.pending.remove(0) ?? return false
+            if !save("$path.pending",std.json.encode(o.pending)) { return false }
+        }
+    }
+    let raw = PhoneNetwork.post(o.secret,std.json.encode(Fetch {before:if o.club.before == "" { "0" } else { o.club.before.clone() }}),o.club.permit)
+    if !club {
+        if !absorb(mut o,raw,false) { return false }
+        if digest(raw) != o.cached {
+            if !save("$path.recent",raw) { return false }
+            o.cached = digest(raw)
+        }
+        return true
+    }
+    let n = o.club.saved.len()
+    if !club_page(mut o,raw) { return false }
+    if o.club.before != "" { return true }
+    if n == o.club.saved.len() { o.idle_reads += 1; return true }
+    o.idle_reads = 0
+    save("$path.recent",std.json.encode(o.club.saved)) && save("$path.pending",std.json.encode(o.pending))
+}
+fn phone_sync(mut c: Client) needs {PhoneNetwork,std.sys.Fs,std.sys.Env,std.sys.Clock} {
+    let ok = sync_phone_rows(mut c.remote)
+    if !ok { c.remote.club.before = ""; c.remote.club.pages.clear(); c.remote.status = "Offline · retrying" }
+    c.remote.due = millis_now()+club_delay(c.remote,ok)
+    remote_feed(mut c)
+    c.note = "${c.remote.name}   ·   ${c.remote.status}   ·   ${c.remote.pending.len()} pending"
+}

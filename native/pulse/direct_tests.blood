@@ -1,0 +1,60 @@
+namespace pulse
+
+fn deliver_signal(mut source: State,mut dest: State) -> bool needs {std.sys.Process} {
+    let o = source.online
+    if o.pending.len() != 1 { return false }
+    let data = std.json.encode(Batch {op:"append",rows:[o.pending[0].clone()]})
+    let raw = history_post(o.secret,data,o.club.permit)
+    if (std.json.decode<Receipt>(raw) ?? Receipt {saved:0}).saved != 1 { return false }
+    let page = history_post(o.secret,std.json.encode(Fetch {}),o.club.permit)
+    club_page(mut source.online,page) && club_page(mut dest.online,page) && source.online.pending.is_empty()
+}
+
+test "native call through the hosted community archive connects muted and hangs up" {
+    provide {std.sys.Host,Ice,AV,AQ,std.Unsafe} {
+        if (std.sys.Env.var("PULSE_CALL_TEST") ?? "") != "1" { return }
+        let dir = std.sys.Env.var("PULSE_TEST_CLUB_DIR") ?? ""
+        let issuer = std.sys.Env.var("PULSE_TEST_ISSUER") ?? ""
+        let secret = std.enc.hex_str(std.sys.Random.bytes(32) ?? [])
+        let permit = issue_permit(secret,std.sys.Fs.read_text(issuer) ?? "")
+        let first = std.enc.hex_str(std.sys.Random.bytes(32) ?? [])
+        let second = std.enc.hex_str(std.sys.Random.bytes(32) ?? [])
+        let founder = device_id(first)
+        let other = device_id(second)
+        assert dir != "" && permit.len() == 128 && founder != other
+        let a = State {path:"$dir/a.json",online:Online {secret:secret.clone(),name:"A",
+            club:Club {owner:founder.clone(),seed:first.clone(),me:founder.clone(),permit:permit.clone(),ready:true}}}
+        let b = State {path:"$dir/b.json",online:Online {secret:secret.clone(),name:"B",
+            club:Club {owner:founder.clone(),seed:second.clone(),me:other.clone(),permit:permit.clone(),ready:true}}}
+        let x = Direct {}
+        let y = Direct {}
+        defer release_direct(mut x)
+        defer release_direct(mut y)
+        assert begin_direct(mut a,mut x,club_sample(second,"post","test"),true,false)
+        assert deliver_signal(mut a,mut b)
+        let .Some(dial) = ringing(b.online,seconds()*1000) else { assert false; return }
+        assert begin_direct(mut b,mut y,dial,false,false)
+        pause(2600)
+        assert negotiate_call(mut b,mut y,millis_now()) && y.sent
+        assert deliver_signal(mut b,mut a)
+        assert negotiate_call(mut a,mut x,millis_now()) && x.sent && x.remote
+        assert deliver_signal(mut a,mut b)
+        y.checked = 0
+        assert negotiate_call(mut b,mut y,millis_now()) && y.remote
+        for _i in 0..180u64 {
+            direct_event(mut a,mut x,.CloudTick)
+            direct_event(mut b,mut y,.CloudTick)
+            if a.call.live && b.call.live { break }
+            pause(25)
+        }
+        assert a.call.live && b.call.live && !a.call.mic && !b.call.mic && !a.call.camera && !b.call.camera
+        assert a.online.club.board.posts.is_empty() && b.online.club.board.posts.is_empty()
+        direct_event(mut a,mut x,act("hangup"))
+        for _i in 0..40u64 {
+            pause(25)
+            direct_event(mut b,mut y,.CloudTick)
+            if !b.call.live { break }
+        }
+        assert !a.call.live && !b.call.live && x.link.handle == 0 && y.link.handle == 0
+    }
+}

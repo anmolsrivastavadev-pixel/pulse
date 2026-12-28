@@ -1,0 +1,114 @@
+namespace pulse
+
+const LOCAL: str = ""
+struct Client {
+    addr: str = "", ca: str = "", remote: Online = Online {}, pos: u64 = 0
+    title: str = "Pulse", note: str = "Encrypted chat", log: str = ""
+}
+fn seconds() -> u64 needs {std.sys.Clock} { (std.sys.Clock.wall().ns/1000000000).to_u64() }
+fn millis_now() -> u64 needs {std.sys.Clock} { std.sys.Clock.now()/1000000 }
+fn valid(t: str,n: u64) -> bool {
+    if t.trim() == "" || t.len() > n { return false }
+    for ch in t.chars() { if ch < 32 || ch == 127 { return false } }
+    true
+}
+fn cut(t: str,n: u64) -> str {
+    if t.len() <= n { return t.clone() }
+    "${t[0..t.floor_char_boundary(n)]}…"
+}
+fn save(path: str,data: str) -> bool needs {std.sys.Fs} {
+    let f = std.sys.AtomicFile.create(path,384) ?? return false
+    if (try f.write_all(data)) is .Err(_) { std.sys.AtomicFile.abort(move f); return false }
+    (try std.sys.AtomicFile.commit(move f)) is .Ok(_)
+}
+// Only an anonymous socket pair connects the native controls to the session.
+// No HTTP listener, externally supplied server address or browser runtime.
+@derive(std.Json)
+struct Input { action: u64 = 0, invite: str = "", body: str = "" }
+@derive(std.Json)
+struct Display { title: str, note: str, log: str, joined: bool, clear: bool, sent: str = "", link: str = "" }
+@repr(C)
+struct Pipes { front: i32 = -1, back: i32 = -1 }
+@repr(C)
+struct Worker { id: u64 = 0 }
+@repr(C)
+struct Capacity { size: i32 = 131072 }
+priv extern service Bridge {
+    fn pair(family: i32,kind: i32,proto: i32,mut p: Pipes) -> i32 = "socketpair"
+    fn configure(fd: i32,level: i32,key: i32,mut value: Capacity,n: u32) -> i32 = "setsockopt"
+    fn put(fd: i32,data: [u8],flags: i32) -> i64 = "send"
+    fn take(fd: i32,mut data: [u8],flags: i32) -> i64 = "recv"
+    fn close(fd: i32) -> i32 = "close"
+    fn start(mut thread: Worker,attrs: u64,callback: u64,data: u64) -> i32 = "pthread_create"
+    fn detach(id: u64) -> i32 = "pthread_detach"
+    @c_symbol("pulse_worker") fn callback() -> std.ffi.CFn<fn(u64) -> u64>
+}
+fn flags() -> i32 { if std.os.target() is .Linux { 64 } else { 128 } }
+fn pull(fd: i32,limit: u64) -> str needs {Bridge} {
+    let buf = Vec.filled<u8>(limit,0)
+    let n = Bridge.take(fd,mut buf.items.slice_mut(0,limit),flags())
+    if n <= 0 { return "" }
+    let raw = std.bytes.Bytes.new()
+    raw.push_bytes(buf[0..n.to_u64()])
+    raw.to_str() ?? ""
+}
+fn start_phone() -> i32 needs {Bridge} {
+    let p = Pipes {}
+    if Bridge.pair(1,2,0,mut p) != 0 { return -1 }
+    let t = Worker {}
+    let size = Capacity {}
+    let ok = flags() == 64 || (
+        Bridge.configure(p.front,65535,4098,mut size,4) == 0 && Bridge.configure(p.back,65535,4098,mut size,4) == 0 &&
+        Bridge.configure(p.front,65535,4097,mut size,4) == 0 && Bridge.configure(p.back,65535,4097,mut size,4) == 0)
+    if !ok || Bridge.start(mut t,0,Bridge.callback().raw(),p.back.to_u64()) != 0 {
+        let _ = Bridge.close(p.front); let _ = Bridge.close(p.back); return -1
+    }
+    let _ = Bridge.detach(t.id)
+    p.front
+}
+fn stop_phone(fd: i32) needs {Bridge} {
+    let _ = Bridge.put(fd,"quit",flags())
+    let _ = Bridge.close(fd)
+}
+service PhoneNetwork {
+    fn post(secret: str,payload: str,permit: str) -> str
+}
+fn run_phone(arg: u64) -> u64 needs {Bridge,std.sys.Fs,std.sys.Env,std.sys.Clock,std.sys.Random,PhoneNetwork} {
+    let fd = arg.to_i32()
+    defer { let _ = Bridge.close(fd) }
+    let c = Client {log:"Use a community code or Pulse Web link from a friend. Keep it private. Anyone with the invite can read the room’s history."}
+    let previous = ""
+    loop {
+        let raw = pull(fd,24576)
+        if raw == "quit" { break }
+        let msg = std.json.decode<Input>(raw) ?? Input {}
+        let clear = false
+        if c.remote.secret != "" || msg.action == 1 {
+            if msg.action == 5 { c.remote.due = 0; c.remote.idle_reads = 0 }
+            clear = phone_action(mut c,msg)
+        }
+        let link = if msg.action == 6 && c.remote.secret != "" { call_invite(c.remote) } else { "" }
+        let next = std.json.encode(Display {title:c.title.clone(),note:c.note.clone(),log:cut(c.log,18000),joined:c.remote.secret != "",clear,sent:if clear { msg.body.clone() } else { "" },link:move link})
+        if next != previous || msg.action != 0 {
+            if Bridge.put(fd,next,flags()) > 0 { previous = move next }
+        }
+        if c.remote.secret != "" && millis_now() >= c.remote.due { phone_sync(mut c) }
+        std.sys.Clock.sleep(std.time.millis(150))
+    }
+    0
+}
+test "mobile bridge updates native screens and validates invite input" {
+    provide {Bridge,std.sys.Host} {
+        let fd = start_phone()
+        assert fd >= 0
+        defer stop_phone(fd)
+        let _ = Bridge.put(fd,std.json.encode(Input {action:1,invite:"invalid",body:"Lee"}),flags())
+        let seen = false
+        for _i in 0..50u64 {
+            let raw = pull(fd,64000)
+            if raw.contains("Invalid invite.") { seen = true; break }
+            std.sys.Clock.sleep(std.time.millis(25))
+        }
+        assert seen
+    }
+}

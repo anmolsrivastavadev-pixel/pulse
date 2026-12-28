@@ -5,7 +5,7 @@
 /// must run inside a local package declaring `ffi: Ffi { ... }` and hold both `std.Unsafe`
 /// (for raw vtable pointer reads) and `JniCall` (wired via `provide { std.Unsafe } { provide {
 /// jni.JniCall } { .. } }`).
-namespace pulse_android;
+namespace pulse;
 
 // ============================================================================
 // JNI 1.6 version, return codes, booleans, and array release modes

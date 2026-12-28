@@ -1,0 +1,182 @@
+namespace pulse
+
+@derive(std.Json)
+struct Pairing { offer: str, key: str, box: str }
+struct Direct {
+    link: IceLink = IceLink {}, wire: Wire = Wire {}, seed: Vec<u8> = []
+    mic: Voice = Voice {}, speaker: Voice = Voice {}, echo: Echo = Echo {}
+    video: Capture = Capture {}, screen: Screen = Screen {}
+    peer: str = "", offer: str = "", caller: bool = false
+    began: u64 = 0, checked: u64 = 0, received: u64 = 0, ping: u64 = 0
+    shown: u64 = 0, sent: bool = false, remote: bool = false
+}
+struct CallPanel {
+    name: str = "", status: str = "", mic: bool = false, camera: bool = false
+    incoming: str = "", dismissed: str = "", live: bool = false
+}
+fn release_direct(mut d: Direct) needs {AV,AQ,Ice} {
+    voice_stop(mut d.mic); voice_stop(mut d.speaker)
+    video_stop(mut d.video); close_video(mut d.screen)
+    close_link(mut d.link)
+    d = Direct {}
+}
+fn hangup(mut s: State,mut d: Direct,note: str) needs {AV,AQ,Ice} {
+    if d.received != 0 { call_send(d.link,mut d.wire,4,[1]) }
+    let last = d.offer.clone()
+    release_direct(mut d)
+    s.call = CallPanel {dismissed:move last}
+    s.note = note.clone()
+}
+fn permitted(o: Online,peer: str) -> bool {
+    let c = o.club
+    c.ready && peer != c.me && hex_token(peer,64) && !c.blocked.contains(peer) &&
+        !c.board.muted.contains(peer) && !c.board.muted.contains(c.me) && !c.board.locked.contains(o.channel)
+}
+fn ringing(o: Online,now: u64) -> Option<ClubEvent> {
+    let c = o.club
+    for i in 0..c.acts.len() {
+        let x = c.acts[c.acts.len()-1-i]
+        if x.channel != o.channel || x.op != "dial" || x.target != c.me || x.time+90000 < now || x.time > now+15000 || !permitted(o,x.author) || !hex_token(x.text,64) { continue }
+        for j in c.acts.len()-i..c.acts.len() {
+            let y = c.acts[j]
+            if y.channel != x.channel { continue }
+            if y.op == "bye" && y.text == x.id && ((y.author == c.me && y.target == x.author) || (y.author == x.author && y.target == c.me)) { return .None }
+            if y.author == c.me && y.target == x.author && y.op == "answer" {
+                let p = std.json.decode<Pairing>(y.text) ?? continue
+                if p.offer == x.id { return .None }
+            }
+        }
+        return .Some(x.clone())
+    }
+    .None
+}
+fn begin_direct(mut s: State,mut d: Direct,x: ClubEvent,caller: bool,internet: bool = true) -> bool needs {Ice,AQ,std.sys.Random,std.sys.Clock,std.sys.Fs} {
+    if !permitted(s.online,x.author) { return false }
+    d.seed = std.sys.Random.bytes(32) ?? return false
+    if d.seed.len() != 32 || !start_link(mut d.link,internet) { return false }
+    d.peer = x.author.clone(); d.caller = caller; d.began = millis_now()
+    if caller {
+        if !publish_club(mut s,"dial",d.peer,ephemeral(d.seed)) { return false }
+        d.offer = s.online.pending[s.online.pending.len()-1].id.clone()
+    } else {
+        d.offer = x.id.clone()
+        if !call_keys(mut d.wire,d.seed,x.text,d.offer,s.online.club.me,d.peer) { return false }
+    }
+    s.call = CallPanel {name:"${cut(x.name,16)} · ${cut(x.author,8)}",status:if caller { "Ringing" } else { "Joining" }}
+    true
+}
+fn accept_pairing(mut d: Direct,me: str,channel: str,e: ClubEvent) -> bool needs {Ice} {
+    if e.channel != channel || e.author != d.peer || e.target != me || e.op != (if d.caller { "answer" } else { "route" }) { return false }
+    let p = std.json.decode<Pairing>(e.text) ?? return false
+    if p.offer != d.offer || d.remote { return false }
+    if d.caller && !call_keys(mut d.wire,d.seed,p.key,d.offer,me,d.peer) { return false }
+    let raw = std.enc.base64_decode_vec(p.box,.Standard) ?? return false
+    let (_,bytes) = unpack(mut d.wire,raw,true)
+    let desc = std.bytes.Bytes.new()
+    desc.push_bytes(bytes)
+    apply_sdp(d.link,desc.to_str() ?? "")
+}
+fn negotiate_call(mut s: State,mut d: Direct,now: u64) -> bool needs {Ice,std.sys.Clock,std.sys.Random,std.sys.Fs} {
+    if now > d.began+90000 { return false }
+    if now >= d.checked+3500 {
+        d.checked = now
+        if s.online.pending.is_empty() { s.online.due = 0 }
+        for e in s.online.club.acts {
+            if e.author != d.peer || e.target != s.online.club.me || e.channel != s.online.channel { continue }
+            if e.op == "bye" && e.text == d.offer { return false }
+            if !d.remote && accept_pairing(mut d,s.online.club.me,s.online.channel,e) { d.remote = true }
+        }
+    }
+    if !d.sent && d.wire.send_key.len() == 32 && now >= d.began+2500 {
+        let desc = local_sdp(d.link)
+        if !desc.contains("a=candidate:") || desc.len() > 2000 { return false }
+        let box = packet(d.wire.send_key,1,0,0,1,desc)
+        if box.is_empty() { return false }
+        let p = Pairing {offer:d.offer.clone(),key:ephemeral(d.seed),box:std.enc.base64_str(box,.Standard)}
+        if !publish_club(mut s,if d.caller { "route" } else { "answer" },d.peer,std.json.encode(p)) { return false }
+        d.sent = true; s.call.status = "Connecting"
+    }
+    true
+}
+fn exchange_media(mut s: State,mut d: Direct,now: u64) needs {Ice,AV,AQ,std.Unsafe} {
+    if now >= d.ping+1000 { d.ping = now; call_send(d.link,mut d.wire,1,[1]) }
+    let raw = Vec.filled<u8>(1200,0)
+    for _i in 0..96u64 {
+        let n = AQ.pull(d.link.pair.app,mut raw.items.slice_mut(0,1200),128)
+        if n <= 0 { break }
+        let (kind,data) = unpack(mut d.wire,raw[0..n.to_u64()],false)
+        if kind == 0 { continue }
+        if kind == 4 { hangup(mut s,mut d,"Call ended."); return }
+        d.received = now; s.call.live = true; s.call.status = "Connected"
+        if kind == 2 {
+            if d.speaker.queue == 0 && !voice_start(mut d.speaker,false) { s.note = "Cannot start audio output."; continue }
+            voice_play(d.speaker,data); remember_echo(mut d.echo,data)
+        }
+        if kind == 3 { show_frame(mut d.screen,data); d.shown = now }
+    }
+    if d.screen.window != 0 && now > d.shown+2000 { close_video(mut d.screen) }
+    if s.call.mic {
+        let audio = std.bytes.Bytes.new()
+        voice_read(d.mic,mut audio)
+        let sound = cancel_echo(d.echo,audio.view_of())
+        for i in 0..sound.len()/960 { call_send(d.link,mut d.wire,2,sound[i*960..(i+1)*960]) }
+    }
+    if s.call.camera {
+        let frame = video_frame(mut d.video,now)
+        if frame != "" { call_send(d.link,mut d.wire,3,std.enc.hex_decode_vec(frame) ?? []) }
+        if now > std.num.max(d.video.last,d.video.started)+6000 {
+            video_stop(mut d.video); s.call.camera = false; s.note = "Camera unavailable. Check access in System Settings."
+        }
+    }
+}
+fn direct_event(mut s: State,mut d: Direct,m: Msg) needs {Ice,AV,AQ,std.Unsafe,std.sys.Fs,std.sys.Clock,std.sys.Random} {
+    if s.online.club.owner == "" { return }
+    if m is .Action {op,id} {
+        if d.peer == "" {
+            if op == "dial_peer" && id < s.online.club.board.posts.len() {
+                let x = s.online.club.board.posts[id].event.clone()
+                if !begin_direct(mut s,mut d,x,true) { hangup(mut s,mut d,"Cannot start a direct call here.") }
+            }
+            if op == "pick_up" || op == "decline" {
+                let .Some(x) = ringing(s.online,seconds()*1000) else { return }
+                if x.id != s.call.incoming { return }
+                if op == "decline" {
+                    s.call = CallPanel {dismissed:x.id.clone()}
+                    let _ = publish_club(mut s,"bye",x.author,x.id)
+                } else if !begin_direct(mut s,mut d,x,false) { hangup(mut s,mut d,"Unable to join.") }
+            }
+            if op == "close" || op == "goto" { s.call = CallPanel {} }
+            return
+        }
+        if op == "hangup" || op == "close" || op == "goto" {
+            if !s.call.live && d.offer != "" { let _ = publish_club(mut s,"bye",d.peer,d.offer) }
+            hangup(mut s,mut d,"Call ended."); return
+        }
+        if !s.call.live { return }
+        if op == "mic_direct" {
+            if s.call.mic { voice_stop(mut d.mic); s.call.mic = false }
+            else { s.call.mic = voice_start(mut d.mic,true); if !s.call.mic { s.note = "Microphone unavailable. Check access in System Settings." } }
+        }
+        if op == "cam_direct" {
+            if s.call.camera { video_stop(mut d.video); s.call.camera = false }
+            else {
+                s.call.camera = video_setup(mut d.video,false)
+                if !s.call.camera { video_stop(mut d.video); s.note = "Camera unavailable." }
+                else { d.video.level = 1; d.video.started = millis_now() }
+            }
+        }
+    }
+    if !(m is .CloudTick) { return }
+    if d.peer == "" {
+        s.call.incoming = ""
+        let .Some(x) = ringing(s.online,seconds()*1000) else { return }
+        if x.id != s.call.dismissed { s.call.incoming = x.id.clone(); s.call.name = "${cut(x.name,16)} · ${cut(x.author,8)}" }
+        return
+    }
+    let now = millis_now()
+    if !permitted(s.online,d.peer) || (s.call.live && now > d.received+15000) {
+        hangup(mut s,mut d,"Direct call disconnected."); return
+    }
+    if !s.call.live && !negotiate_call(mut s,mut d,now) { hangup(mut s,mut d,"Call ended or timed out. Try a web call."); return }
+    if d.sent && d.remote && connected(d.link) { exchange_media(mut s,mut d,now) }
+}

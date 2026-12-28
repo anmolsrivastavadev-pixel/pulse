@@ -1,0 +1,158 @@
+namespace pulse
+
+fn widget(win: u64,tag: u64) -> u64 needs {Kit} { Kit.one(win,Kit.sel(c"viewWithTag:"),tag) }
+fn attach(stack: u64,cls: std.ffi.CStr,tag: u64) -> u64 needs {Kit} {
+    let v = Kit.send(Kit.cls(cls),Kit.sel(c"new"))
+    let _ = Kit.one(v,Kit.sel(c"setTag:"),tag)
+    let _ = Kit.one(stack,Kit.sel(c"addArrangedSubview:"),v)
+    Kit.release(v)
+    v
+}
+fn string(text: str) -> u64 needs {Kit} {
+    provide {std.mem.Arena} { ns(std.ffi.CStr.from_str(text) ?? c"") }
+}
+fn label(view: u64,text: str) needs {Kit} { let _ = Kit.one(view,Kit.sel(c"setText:"),string(text)) }
+fn read_field(v: u64) -> str needs {Kit,std.Unsafe} {
+    let ptr = Kit.send(Kit.send(v,Kit.sel(c"text")),Kit.sel(c"UTF8String"))
+    if ptr == 0 { return "" }
+    let raw = std.bytes.Bytes.new()
+    for i: u64 in 0..4097 {
+        let x = std.ffi.Ptr.from_raw<u8>(ptr+i).read()
+        if x == 0 { return raw.to_str() ?? "" }
+        raw.push_bytes([x])
+    }
+    ""
+}
+fn pin(stack: u64,side: std.ffi.CStr,guide: u64,to: std.ffi.CStr,space: f64) needs {Kit} {
+    let anchor = Kit.send(stack,Kit.sel(side))
+    let constraint = Kit.constraint(anchor,Kit.sel(c"constraintEqualToAnchor:constant:"),Kit.send(guide,Kit.sel(to)),space)
+    let _ = Kit.one(constraint,Kit.sel(c"setActive:"),1)
+}
+fn field(stack: u64,tag: u64,hint: str) -> u64 needs {Kit} {
+    let v = attach(stack,c"UITextField",tag)
+    let _ = Kit.one(v,Kit.sel(c"setBorderStyle:"),3)
+    let _ = Kit.one(v,Kit.sel(c"setAutocapitalizationType:"),0)
+    let _ = Kit.one(v,Kit.sel(c"setAutocorrectionType:"),1)
+    let _ = Kit.one(v,Kit.sel(c"setPlaceholder:"),string(hint))
+    v
+}
+fn action_button(obj: u64,stack: u64,tag: u64,title: str) needs {Kit} {
+    let v = attach(stack,c"UIButton",tag)
+    let _ = Kit.two(v,Kit.sel(c"setTitle:forState:"),string(title),0)
+    let _ = Kit.two(v,Kit.sel(c"setTitleColor:forState:"),Kit.send(Kit.cls(c"UIColor"),Kit.sel(c"systemPinkColor")),0)
+    let _ = Kit.three(v,Kit.sel(c"addTarget:action:forControlEvents:"),obj,Kit.sel(c"pulseTap:"),64)
+}
+fn controls(obj: u64,root: u64) needs {Kit} {
+    let _ = Kit.one(root,Kit.sel(c"setBackgroundColor:"),Kit.send(Kit.cls(c"UIColor"),Kit.sel(c"systemBackgroundColor")))
+    let _ = Kit.one(root,Kit.sel(c"setOverrideUserInterfaceStyle:"),2)
+    let stack = Kit.send(Kit.cls(c"UIStackView"),Kit.sel(c"new"))
+    defer Kit.release(stack)
+    let _ = Kit.one(stack,Kit.sel(c"setAxis:"),1)
+    let _ = Kit.scalar(stack,Kit.sel(c"setSpacing:"),10.0)
+    let _ = Kit.one(stack,Kit.sel(c"setTranslatesAutoresizingMaskIntoConstraints:"),0)
+    let _ = Kit.one(root,Kit.sel(c"addSubview:"),stack)
+    let safe = Kit.send(root,Kit.sel(c"safeAreaLayoutGuide"))
+    pin(stack,c"topAnchor",safe,c"topAnchor",12.0)
+    pin(stack,c"leadingAnchor",safe,c"leadingAnchor",18.0)
+    pin(stack,c"trailingAnchor",safe,c"trailingAnchor",-18.0)
+    pin(stack,c"bottomAnchor",Kit.send(root,Kit.sel(c"keyboardLayoutGuide")),c"topAnchor",-10.0)
+    let title = attach(stack,c"UILabel",10)
+    let _ = Kit.one(title,Kit.sel(c"setFont:"),Kit.scalar(Kit.cls(c"UIFont"),Kit.sel(c"boldSystemFontOfSize:"),25.0))
+    let _ = Kit.one(title,Kit.sel(c"setTextColor:"),Kit.send(Kit.cls(c"UIColor"),Kit.sel(c"systemPinkColor")))
+    label(title,"Pulse")
+    let note = attach(stack,c"UILabel",11)
+    let _ = Kit.one(note,Kit.sel(c"setNumberOfLines:"),2)
+    let _ = Kit.one(note,Kit.sel(c"setFont:"),Kit.scalar(Kit.cls(c"UIFont"),Kit.sel(c"systemFontOfSize:"),14.0))
+    let _ = Kit.one(note,Kit.sel(c"setTextColor:"),Kit.send(Kit.cls(c"UIColor"),Kit.sel(c"secondaryLabelColor")))
+    label(note,"Starting encrypted chat…")
+    let code = field(stack,12,"Paste your private invite")
+    let _ = Kit.one(code,Kit.sel(c"setSecureTextEntry:"),1)
+    let _ = field(stack,15,"Display name")
+    let bar = attach(stack,c"UIStackView",19)
+    let _ = Kit.one(bar,Kit.sel(c"setDistribution:"),1)
+    action_button(obj,bar,1,"Join")
+    action_button(obj,bar,2,"Prev")
+    action_button(obj,bar,3,"Next")
+    action_button(obj,bar,5,"Sync")
+    action_button(obj,bar,6,"Web call")
+    let log = attach(stack,c"UITextView",13)
+    let _ = Kit.one(log,Kit.sel(c"setEditable:"),0)
+    let _ = Kit.one(log,Kit.sel(c"setFont:"),Kit.scalar(Kit.cls(c"UIFont"),Kit.sel(c"systemFontOfSize:"),17.0))
+    let _ = Kit.one(log,Kit.sel(c"setBackgroundColor:"),Kit.send(Kit.cls(c"UIColor"),Kit.sel(c"secondarySystemBackgroundColor")))
+    let _ = Kit.scalar(Kit.send(log,Kit.sel(c"layer")),Kit.sel(c"setCornerRadius:"),12.0)
+    let _ = field(stack,14,"Message")
+    action_button(obj,stack,4,"Send")
+}
+fn front(obj: u64) -> i32 needs {Kit} {
+    Kit.send(Kit.property(obj,Kit.sel(c"pulseFd")),Kit.sel(c"intValue")).to_i32()-1
+}
+@c_fn("pulse_button")
+pub fn tapped(obj: u64,_cmd: u64,control: u64) {
+    provide {Kit,Bridge,std.Unsafe} {
+        let win = Kit.property(obj,obj)
+        let action = Kit.send(control,Kit.sel(c"tag"))
+        let x = Input {action,invite:read_field(widget(win,12)),body:read_field(widget(win,if action == 1 { 15 } else { 14 }))}
+        if Bridge.put(front(obj),std.json.encode(x),flags()) <= 0 { label(widget(win,11),"Could not queue action.") }
+        if action == 1 { let _ = Kit.one(win,Kit.sel(c"endEditing:"),1) }
+    }
+}
+@c_fn("pulse_timer")
+pub fn refresh_phone(obj: u64,_cmd: u64,_timer: u64) {
+    provide {Kit,Bridge,std.Unsafe} {
+        let raw = pull(front(obj),64000)
+        if raw == "" { return }
+        let d = std.json.decode<Display>(raw) ?? return
+        let win = Kit.property(obj,obj)
+        if invite_key(d.link) != "" {
+            let url = Kit.one(Kit.cls(c"NSURL"),Kit.sel(c"URLWithString:"),string(d.link))
+            let app = Kit.send(Kit.cls(c"UIApplication"),Kit.sel(c"sharedApplication"))
+            let _ = Kit.three(app,Kit.sel(c"openURL:options:completionHandler:"),url,Kit.send(Kit.cls(c"NSDictionary"),Kit.sel(c"dictionary")),0)
+            return
+        }
+        label(widget(win,10),d.title)
+        label(widget(win,11),d.note)
+        let log = widget(win,13)
+        label(log,d.log)
+        let end = Kit.send(Kit.send(log,Kit.sel(c"text")),Kit.sel(c"length"))
+        if end > 0 { let _ = Kit.two(log,Kit.sel(c"scrollRangeToVisible:"),end-1,1) }
+        let entry = widget(win,14)
+        if d.clear {
+            if read_field(entry) == d.sent || !d.joined { label(entry,"") }
+            label(widget(win,12),""); label(widget(win,15),"")
+        }
+        let _ = Kit.one(entry,Kit.sel(c"setPlaceholder:"),if d.joined { ns(c"Message") } else { ns(c"Display name") })
+        let _ = Kit.two(widget(win,1),Kit.sel(c"setTitle:forState:"),if d.joined { ns(c"Leave") } else { ns(c"Join") },0)
+        let _ = Kit.one(widget(win,12),Kit.sel(c"setHidden:"),if d.joined { 1 } else { 0 })
+        let _ = Kit.one(widget(win,15),Kit.sel(c"setHidden:"),if d.joined { 1 } else { 0 })
+        for tag in [2u64,3,4,5,6,14] { let _ = Kit.one(widget(win,tag),Kit.sel(c"setHidden:"),if d.joined { 0 } else { 1 }) }
+    }
+}
+@c_fn("pulse_disconnect")
+pub fn disconnect_phone(obj: u64,_cmd: u64,_scene: u64) {
+    provide {Kit,Bridge} {
+        let _ = Kit.send(Kit.property(obj,Kit.sel(c"pulseTimer")),Kit.sel(c"invalidate"))
+        if front(obj) >= 0 { stop_phone(front(obj)) }
+        Kit.associate(obj,Kit.sel(c"pulseFd"),0,769)
+        Kit.associate(obj,Kit.sel(c"pulseTimer"),0,769)
+        Kit.associate(obj,obj,0,769)
+    }
+}
+@c_fn("pulse_connect")
+pub fn connect(obj: u64,_sel: u64,scene: u64,_session: u64,_opts: u64) {
+    provide {Kit,Bridge} {
+        let win = Kit.one(Kit.send(Kit.cls(c"UIWindow"),Kit.sel(c"alloc")),Kit.sel(c"initWithWindowScene:"),scene)
+        let vc = Kit.send(Kit.cls(c"UIViewController"),Kit.sel(c"new"))
+        let _ = Kit.one(win,Kit.sel(c"setRootViewController:"),vc)
+        Kit.associate(obj,obj,win,769)
+        controls(obj,Kit.send(vc,Kit.sel(c"view")))
+        let _ = Kit.send(win,Kit.sel(c"makeKeyAndVisible"))
+        let fd = start_phone()
+        if fd < 0 { label(widget(win,11),"Unable to start Pulse. Reopen to retry.") }
+        else {
+            Kit.associate(obj,Kit.sel(c"pulseFd"),Kit.one(Kit.cls(c"NSNumber"),Kit.sel(c"numberWithInt:"),(fd+1).to_u64()),769)
+            let timer = Kit.every(Kit.cls(c"NSTimer"),Kit.sel(c"scheduledTimerWithTimeInterval:target:selector:userInfo:repeats:"),0.15,obj,Kit.sel(c"pulseTick:"),0,1)
+            Kit.associate(obj,Kit.sel(c"pulseTimer"),timer,769)
+        }
+        Kit.release(vc); Kit.release(win)
+    }
+}

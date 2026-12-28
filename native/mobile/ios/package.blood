@@ -1,8 +1,11 @@
 Package {
-    name: "pulse_ios"
-    version: "0.11.0"
-    entry: "pulse_ios.main"
+    name: "pulse"
+    version: "0.15.0"
+    entry: "pulse.main"
     toolchain: "0.0.25"
-    deps: [Dep { name: "objc", source: .Blood, allow_ffi: true }]
-    ffi: Ffi { symbols: ["objc_*","class_addMethod","class_addProtocol","sel_registerName","UIApplicationMain","pulse_apple_main","pulse_connect","pulse_window","_Block_copy","pulse_token","UNUserNotificationCenter","currentNotificationCenter","requestAuthorizationWithOptions:completionHandler:"] }
+    deps: [Dep { name: "tls", source: .Blood, caps: [.Fs] }]
+    ffi: Ffi {
+        macos: Link { libs: ["objc"], frameworks: ["Foundation"] }
+        symbols: ["socketpair","setsockopt","send","recv","close","pthread_create","pthread_detach","pulse_worker","objc_*","class_addMethod","class_addProtocol","sel_registerName","UIApplicationMain","pulse_apple_main","pulse_connect","pulse_window","pulse_button","pulse_timer","pulse_disconnect"]
+    }
 }

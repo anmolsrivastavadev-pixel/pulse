@@ -1,6 +1,6 @@
-# Pulse Blood 0.14.0 · Self-hosting guide
+# Pulse Blood 0.15.0 · Self-hosting guide
 
-Pulse is a self-hosted community chat app. The Apple silicon Mac app runs both the native client and the host. The Windows and Linux packages contain a native text chat client and a separate host with a browser interface. The iOS Simulator and Android packages open that interface in native WebViews.
+Pulse is a self-hosted community chat app. The Apple silicon Mac app runs both the native client and the host. The Windows and Linux packages contain a native text chat client and a separate host with a browser interface. The [mobile apps](../mobile) have their own native screens for online communities. Use a browser for a private profile server.
 
 All application logic, platform bindings written for Pulse and automated tests are Blood. The web server emits HTML, CSS, SVG and a web manifest. The Mac uses Apple frameworks for devices, notifications, windows and optional Keychain storage. No JavaScript application, FFmpeg or external chat service is required.
 
@@ -32,7 +32,7 @@ This guide covers profile-based servers. **Pulse Online** supports signed commun
 ## Conversations and community controls
 
 - Click a member to message, request friendship or block. Add a third person to a DM to start a separate group. The original history stays private to the original participants.
-- The desktop paperclip and browser **Share a file** accept up to 4 MiB. Open **View attachment** in a browser to preview JPEG, PNG or GIF files and download attachments. Mobile WebView file dialogs and downloads depend on the native shell. Use a full browser if unavailable.
+- The desktop paperclip and browser **Share a file** accept up to 4 MiB. Open **View attachment** in a browser to preview JPEG, PNG or GIF files and download attachments. Use a full browser for file sharing on a phone.
 - Both clients support pinned-message search and pages of up to 60 matches. The Mac also offers emoji, mentions, basic text formatting, optional activity alerts, a Dock badge, density and accent controls. Unread state lasts for the current desktop session.
 - When creating a channel, an owner can require a named role. Grant or revoke it from a member’s profile. Moderators retain access. Threads inherit the requirement. Reactions include heart, thumbs up, fire and laugh.
 - Moderators can set a channel category, enable ten-second slow mode, lock posting, block one phrase per server, time out regular members for ten minutes and handle reports. The queue holds 100 reports per space. Resolve a report after review. Owners manage moderators, rotate private invites and remove or ban members. Removing or banning rotates the invite too.
@@ -80,7 +80,7 @@ PULSE_HOME=./restored "./Pulse Blood.app/Contents/MacOS/Pulse" --serve 127.0.0.1
 
 ### Build and verify
 
-Use Blood 0.0.25 on Apple silicon with macOS developer tools. In the `pulse` directory run
+Use Blood 0.0.25 on Apple silicon with macOS developer tools. First build libjuice and set LIBRARY_PATH as described in the [project build steps](../../README.md#get-the-code). In the `pulse` directory run
 
 ```sh
 blood check

@@ -1,11 +1,11 @@
 Package {
     name: "pulse"
-    version: "0.14.0"
+    version: "0.15.0"
     entry: "pulse.main"
     toolchain: "0.0.25"
     ffi: Ffi {
-        symbols: ["AudioQueue*", "pulse_input", "pulse_output", "socketpair", "send", "recv", "close", "memset", "objc_*", "sel_registerName", "class_addMethod", "dispatch_queue_create", "dispatch_release", "pulse_sample", "CMSampleBufferGetImageBuffer", "CVPixelBuffer*", "CGMainDisplayID", "CGPreflightScreenCaptureAccess", "CGRequestScreenCaptureAccess"]
-        macos: Link { frameworks: ["AudioToolbox","AVFoundation","CoreMedia","CoreVideo","CoreImage","CoreGraphics"] }
+        symbols: ["setsockopt","juice_*","pulse_peer_rx","AudioQueue*", "pulse_input", "pulse_output", "socketpair", "send", "recv", "close", "memset", "objc_*", "sel_registerName", "class_addMethod", "dispatch_queue_create", "dispatch_release", "pulse_sample", "CMSampleBufferGetImageBuffer", "CVPixelBuffer*", "CGMainDisplayID", "CGPreflightScreenCaptureAccess", "CGRequestScreenCaptureAccess"]
+        macos: Link { libs: ["juice"], frameworks: ["AudioToolbox","AVFoundation","CoreMedia","CoreVideo","CoreImage","CoreGraphics"] }
     }
     deps: [
         Dep { name: "image", source: .Blood }

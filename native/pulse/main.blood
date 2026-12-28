@@ -11,6 +11,7 @@ pub enum Msg {
     Action { op: str, id: u64 }
 }
 pub struct State {
+    call: CallPanel = CallPanel {}
     online: Online = Online {}
     gaming: bool = false, game: str = "", fresh_snapshot: bool = false, dm_key: str = "", tried: str = ""
     path: str, ca: str = "", prefs: Prefs = Prefs {}, addr: str = LOCAL, key: str = ""
@@ -252,24 +253,26 @@ fn update(mut s: State,move msg: Msg,mut c: ui.Cmds<Msg>) needs {ui.desktop.Cred
     }
     if !s.timer && s.data.me != 0 { c.after(std.time.millis(if s.offline { 3500 } else { 130 }),.Tick); s.timer = true }
 }
-fn window(root: str,addr: str) -> u8 needs {std.sys.Threads,std.sys.Env,ui.desktop.CredentialHost,AV,AQ,std.Unsafe,std.sys.Process,ui.WindowHost,ui.desktop.Host,std.sys.Net,std.sys.Clock,std.sys.Fs,std.sys.Random} {
+fn window(root: str,addr: str) -> u8 needs {Ice,std.sys.Threads,std.sys.Env,ui.desktop.CredentialHost,AV,AQ,std.Unsafe,std.sys.Process,ui.WindowHost,ui.desktop.Host,std.sys.Net,std.sys.Clock,std.sys.Fs,std.sys.Random} {
     let path = "$root/profiles.json"
     let raw = std.sys.Fs.read_text(path) ?? ""
     let cfg = std.json.decode<Prefs>(raw) ?? Prefs {}
     let ca = std.sys.Fs.read_text("$root/ca.pem") ?? ""
     let state = State {ca: move ca,path: path.clone(),prefs: move cfg,addr: addr.clone()}
+    let direct = Direct {}
+    defer release_direct(mut direct)
     let proc = Devices {}
     defer shutdown(move proc)
     let job: Job = .Idle
     defer finish_job(move job)
     ui.app.run("Pulse",1180.0,760.0,move state,draw,{mut s,move m,mut c => {
-        if s.page == "online" { room_event(mut s,mut job,move m,mut c) }
+        if s.page == "online" { direct_event(mut s,mut direct,m); room_event(mut s,mut job,move m,mut c) }
         else { device_event(mut s,mut proc,move m,mut c) }
     }})
 }
 
 pub fn main() -> u8 {
-    provide { ui.desktop.KeychainSys, ui.desktop.CredentialHost.Live, AV, AQ, std.Unsafe, std.sys.Host, ui.desktop.DesktopSys, ui.desktop.Host.Live, ui.WindowHost, std.sys.Threads.Live } {
+    provide { Ice, ui.desktop.KeychainSys, ui.desktop.CredentialHost.Live, AV, AQ, std.Unsafe, std.sys.Host, ui.desktop.DesktopSys, ui.desktop.Host.Live, ui.WindowHost, std.sys.Threads.Live } {
         let args = std.os.args()
         let root = std.sys.Env.var("PULSE_HOME") ?? "${std.sys.Env.var("HOME") ?? "."}/Library/Application Support/Pulse Blood"
         if (try std.sys.Fs.make_dir_all(root)) is .Err(_) { return 1 }

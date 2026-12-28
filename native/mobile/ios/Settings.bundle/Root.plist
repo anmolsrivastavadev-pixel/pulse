@@ -1,7 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<plist version="1.0"><dict><key>PreferenceSpecifiers</key><array>
-<dict><key>Type</key><string>PSGroupSpecifier</string><key>Title</key><string>Pulse server</string><key>FooterText</key><string>Enter a trusted HTTPS address and restart Pulse. Leave empty to connect to the host Mac in Simulator.</string></dict>
-<dict><key>Type</key><string>PSTextFieldSpecifier</string><key>Title</key><string>Host URL</string><key>Key</key><string>PulseHost</string><key>DefaultValue</key><string></string><key>KeyboardType</key><string>URL</string><key>AutocorrectionType</key><string>No</string><key>AutocapitalizationType</key><string>None</string></dict>
-<dict><key>Type</key><string>PSGroupSpecifier</string><key>FooterText</key><string>Enable after signing in to a trusted HTTPS Pulse host. Relaunch to register with Apple and confirm the subscription on your host. Use Notifications in Pulse to unsubscribe before switching hosts.</string></dict>
-<dict><key>Type</key><string>PSToggleSwitchSpecifier</string><key>Title</key><string>Register for alerts</string><key>Key</key><string>PulseAlerts</string><key>DefaultValue</key><false/></dict>
-</array></dict></plist>

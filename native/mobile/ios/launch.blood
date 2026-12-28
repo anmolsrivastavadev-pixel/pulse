@@ -1,0 +1,23 @@
+namespace pulse
+
+@export("pulse_apple_main")
+pub fn launch(argc: i32,argv: u64) -> i32 {
+    provide {Kit} {
+        let pool = Kit.pool()
+        defer Kit.drain(pool)
+        let cls = Kit.subclass(Kit.cls(c"UIResponder"),c"PulseScene",0)
+        if cls == 0 { return 2 }
+        if Kit.method(cls,Kit.sel(c"scene:willConnectToSession:options:"),Kit.connect_fn().raw(),c"v@:@@@") == 0 { return 3 }
+        if Kit.method(cls,Kit.sel(c"window"),Kit.window_fn().raw(),c"@@:") == 0 { return 4 }
+        if Kit.attach(cls,Kit.proto(c"UIWindowSceneDelegate")) == 0 { return 5 }
+        if Kit.method(cls,Kit.sel(c"pulseTap:"),Kit.button_fn().raw(),c"v@:@") == 0 { return 7 }
+        if Kit.method(cls,Kit.sel(c"pulseTick:"),Kit.timer_fn().raw(),c"v@:@") == 0 { return 8 }
+        if Kit.method(cls,Kit.sel(c"sceneDidDisconnect:"),Kit.disconnect_fn().raw(),c"v@:@") == 0 { return 9 }
+        Kit.register(cls)
+        let delegate = Kit.subclass(Kit.cls(c"UIResponder"),c"PulseDelegate",0)
+        if delegate == 0 { return 6 }
+        if Kit.attach(delegate,Kit.proto(c"UIApplicationDelegate")) == 0 { return 8 }
+        Kit.register(delegate)
+        Kit.run(argc,argv,0,ns(c"PulseDelegate"))
+    }
+}

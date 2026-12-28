@@ -1,11 +1,7 @@
-namespace pulse_ios
+namespace pulse
 
 priv extern service Kit {
-    @objc_class("UNUserNotificationCenter") fn center_class() -> objc.ObjcClass
-    @objc("currentNotificationCenter") fn center(cls: objc.ObjcClass) -> objc.Id<objc.AnyObj>
-    @objc("requestAuthorizationWithOptions:completionHandler:") fn request(center: objc.Id<objc.AnyObj>,options: u64,reply: objc.ObjcBlock<fn(u8,u64) -> ()>)
-    @objc_block("repeatable") fn permission(f: (u8,u64) -> ()) -> objc.ObjcBlock<fn(u8,u64) -> ()>
-    @c_symbol("pulse_token") fn token_fn() -> std.ffi.CFn<fn(u64,u64,u64,u64)>
+    fn bytes(obj: u64,sel: u64,mut data: [u8]) = "objc_msgSend"
     fn two(obj: u64,sel: u64,a: u64,b: u64) -> u64 = "objc_msgSend"
     fn run(argc: i32,argv: u64,principal: u64,delegate: u64) -> i32 = "UIApplicationMain"
     fn cls(name: std.ffi.CStr) -> u64 = "objc_getClass"
@@ -25,6 +21,13 @@ priv extern service Kit {
     fn release(obj: u64) = "objc_release"
     @c_symbol("pulse_connect") fn connect_fn() -> std.ffi.CFn<fn(u64,u64,u64,u64,u64)>
     @c_symbol("pulse_window") fn window_fn() -> std.ffi.CFn<fn(u64,u64) -> u64>
+    @c_symbol("pulse_button") fn button_fn() -> std.ffi.CFn<fn(u64,u64,u64)>
+    @c_symbol("pulse_timer") fn timer_fn() -> std.ffi.CFn<fn(u64,u64,u64)>
+    @c_symbol("pulse_disconnect") fn disconnect_fn() -> std.ffi.CFn<fn(u64,u64,u64)>
+    fn three(obj: u64,sel: u64,a: u64,b: u64,c: u64) -> u64 = "objc_msgSend"
+    fn scalar(obj: u64,sel: u64,d: f64) -> u64 = "objc_msgSend"
+    fn constraint(obj: u64,sel: u64,anchor: u64,offset: f64) -> u64 = "objc_msgSend"
+    fn every(obj: u64,sel: u64,d: f64,target: u64,action: u64,data: u64,repeats: u64) -> u64 = "objc_msgSend"
 }
 fn ns(text: std.ffi.CStr) -> u64 needs {Kit} {
     Kit.text(Kit.cls(c"NSString"),Kit.sel(c"stringWithUTF8String:"),text)
@@ -32,72 +35,5 @@ fn ns(text: std.ffi.CStr) -> u64 needs {Kit} {
 @c_fn("pulse_window")
 pub fn window(obj: u64,_sel: u64) -> u64 {
     provide {Kit} { Kit.property(obj,obj) }
-}
-@c_fn("pulse_token")
-pub fn token(_obj: u64,_cmd: u64,app: u64,data: u64) {
-    provide {Kit} {
-        let web = Kit.property(app,Kit.sel(c"pulseWeb"))
-        let url = Kit.property(app,Kit.sel(c"pulseUrl"))
-        if web == 0 || url == 0 { return }
-        let request = Kit.one(Kit.cls(c"NSMutableURLRequest"),Kit.sel(c"requestWithURL:"),url)
-        let encoded = Kit.one(data,Kit.sel(c"base64EncodedStringWithOptions:"),0)
-        let _ = Kit.two(request,Kit.sel(c"setValue:forHTTPHeaderField:"),encoded,ns(c"X-Pulse-Device"))
-        let _ = Kit.one(web,Kit.sel(c"loadRequest:"),request)
-    }
-}
-@c_fn("pulse_connect")
-pub fn connect(obj: u64,_sel: u64,scene: u64,_session: u64,_opts: u64) {
-    provide {Kit} {
-        let win = Kit.one(Kit.send(Kit.cls(c"UIWindow"),Kit.sel(c"alloc")),Kit.sel(c"initWithWindowScene:"),scene)
-        let vc = Kit.send(Kit.cls(c"UIViewController"),Kit.sel(c"new"))
-        let web = Kit.send(Kit.cls(c"WKWebView"),Kit.sel(c"new"))
-        let _ = Kit.one(vc,Kit.sel(c"setView:"),web)
-        let _ = Kit.one(win,Kit.sel(c"setRootViewController:"),vc)
-        Kit.associate(obj,obj,win,769)
-        let _ = Kit.send(win,Kit.sel(c"makeKeyAndVisible"))
-        let prefs = Kit.send(Kit.cls(c"NSUserDefaults"),Kit.sel(c"standardUserDefaults"))
-        let configured = Kit.one(prefs,Kit.sel(c"stringForKey:"),ns(c"PulseHost"))
-        let local = ns(c"http://127.0.0.1:48732/")
-        let address = if Kit.one(configured,Kit.sel(c"hasPrefix:"),ns(c"https://")) != 0 { configured } else { local }
-        let url = Kit.one(Kit.cls(c"NSURL"),Kit.sel(c"URLWithString:"),address)
-        if url != 0 {
-            let request = Kit.one(Kit.cls(c"NSURLRequest"),Kit.sel(c"requestWithURL:"),url)
-            let _ = Kit.one(web,Kit.sel(c"loadRequest:"),request)
-            if configured == address && Kit.one(prefs,Kit.sel(c"boolForKey:"),ns(c"PulseAlerts")) != 0 {
-                let app = Kit.send(Kit.cls(c"UIApplication"),Kit.sel(c"sharedApplication"))
-                Kit.associate(app,Kit.sel(c"pulseWeb"),web,769)
-                Kit.associate(app,Kit.sel(c"pulseUrl"),url,769)
-                provide {objc.BlockSys,objc.DarwinBlockRuntime,objc.Runtime,objc.TryRuntime,objc.DarwinAutoreleasePool} {
-                    let handler = Kit.permission() { _ok,_error => () }
-                    defer objc.block_release(move handler)
-                    let center = Kit.center(Kit.center_class())
-                    defer objc.end_autoreleased(move center)
-                    Kit.request(center,6,handler)
-                }
-                let _ = Kit.send(app,Kit.sel(c"registerForRemoteNotifications"))
-            }
-        }
-        Kit.release(web); Kit.release(vc); Kit.release(win)
-    }
-}
-
-@export("pulse_apple_main")
-pub fn launch(argc: i32,argv: u64) -> i32 {
-    provide {Kit} {
-        let pool = Kit.pool()
-        defer Kit.drain(pool)
-        let cls = Kit.subclass(Kit.cls(c"UIResponder"),c"PulseScene",0)
-        if cls == 0 { return 2 }
-        if Kit.method(cls,Kit.sel(c"scene:willConnectToSession:options:"),Kit.connect_fn().raw(),c"v@:@@@") == 0 { return 3 }
-        if Kit.method(cls,Kit.sel(c"window"),Kit.window_fn().raw(),c"@@:") == 0 { return 4 }
-        if Kit.attach(cls,Kit.proto(c"UIWindowSceneDelegate")) == 0 { return 5 }
-        Kit.register(cls)
-        let delegate = Kit.subclass(Kit.cls(c"UIResponder"),c"PulseDelegate",0)
-        if delegate == 0 { return 6 }
-        if Kit.method(delegate,Kit.sel(c"application:didRegisterForRemoteNotificationsWithDeviceToken:"),Kit.token_fn().raw(),c"v@:@@") == 0 { return 7 }
-        if Kit.attach(delegate,Kit.proto(c"UIApplicationDelegate")) == 0 { return 8 }
-        Kit.register(delegate)
-        Kit.run(argc,argv,0,ns(c"PulseDelegate"))
-    }
 }
 pub fn main() -> u8 { 0 }

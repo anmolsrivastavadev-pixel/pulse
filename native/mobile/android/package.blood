@@ -1,7 +1,17 @@
 Package {
-    name: "pulse_android"
-    entry: "pulse_android.main"
-    version: "0.11.0"
+    name: "pulse"
+    entry: "pulse.main"
+    version: "0.15.0"
     toolchain: "0.0.25"
-    ffi: Ffi { symbols: ["ANativeActivity_onCreate", "@indirect"] }
+    grants: [
+        Grant { via: ["http","schedule"], caps: [.Clock] }
+        Grant { via: ["http","tls.io"], caps: [.Fs,.Net] }
+    ]
+    deps: [
+        Dep { name: "tls", source: .Blood, caps: [.Fs] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+    ffi: Ffi {
+        symbols: ["socketpair","setsockopt","send","recv","close","pthread_create","pthread_detach","pulse_worker","ANativeActivity_onCreate","@indirect","AChoreographer_*","malloc","free","pulse_frame"]
+    }
 }

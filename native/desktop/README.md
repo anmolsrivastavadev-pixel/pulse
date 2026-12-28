@@ -1,4 +1,4 @@
-# Pulse Blood desktop preview · 0.14.0
+# Pulse Blood desktop preview · 0.15.0
 
 The Windows and Linux x64 archives contain a chat window and an optional private host. The binaries were cross-compiled on a Mac. Target operating system validation is still needed. Linux requires GTK 3, glibc 2.34+ and /usr/bin/curl. Windows uses the system curl at C:/Windows/System32/curl.exe.
 
@@ -28,7 +28,7 @@ Use Blood 0.0.25. Assemble each package in a clean directory using the shared so
 target=linux
 build=$(mktemp -d)
 cp native/desktop/$target/*.blood native/desktop/$target/package.lock native/desktop/common/*.blood "$build/"
-cp native/pulse/archive.blood native/pulse/clubs.blood native/pulse/club_log.blood "$build/"
+cp native/pulse/archive.blood native/pulse/archive_desktop.blood native/pulse/clubs.blood native/pulse/club_log.blood "$build/"
 cd "$build"
 blood check
 blood test

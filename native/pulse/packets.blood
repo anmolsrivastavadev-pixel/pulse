@@ -1,0 +1,89 @@
+namespace pulse
+
+// Each accepted call has fresh X25519 keys. Only signed events may supply peer keys.
+// Directional keys also bind both device identities and the original offer.
+struct Wire {
+    send_key: Vec<u8> = [], recv_key: Vec<u8> = [], seq: u64 = 0
+    last: Vec<u64> = [0,0,0,0,0], frame: u64 = 0, count: u64 = 0
+    parts: Vec<Vec<u8>> = []
+}
+fn call_keys(mut w: Wire,seed: [u8],peer: str,offer: str,me: str,other: str) -> bool {
+    if w.send_key.len() != 0 || seed.len() != 32 || !hex_token(peer,64) || !hex_token(offer,32) || me == other { return false }
+    let pubkey = std.enc.hex_decode_vec(peer) ?? return false
+    let secret = std.crypto.x25519_shared(tls.array32(seed),tls.array32(pubkey)) ?? return false
+    let key = std.crypto.hkdf_sha256_extract("pulse-direct-v1/$offer",secret)
+    let tx = std.crypto.hkdf_sha256_expand(key,"$me/$other",32) ?? return false
+    let rx = std.crypto.hkdf_sha256_expand(key,"$other/$me",32) ?? return false
+    w.send_key = move tx; w.recv_key = move rx
+    true
+}
+// The authenticated nonce carries sequence, kind, fragment index and count.
+// Kind 0 is reserved for the private ICE description, 1..4 are UDP only.
+fn packet(key: [u8],seq: u64,kind: u8,index: u64,n: u64,data: [u8]) -> Vec<u8> {
+    let iv = Vec.filled<u8>(12,0)
+    let value = seq
+    for i in 0..8u64 { iv[i] = (value%256).to_u8(); value /= 256 }
+    iv[8] = kind; iv[9] = index.to_u8(); iv[10] = n.to_u8()
+    let bytes = std.bytes.Bytes.new()
+    if (try std.crypto.aes_gcm_seal(key,iv,"pulse-direct-v1",data,mut bytes)) is .Err(_) { return [] }
+    for x in bytes.view_of() { iv.push(x) }
+    move iv
+}
+fn unpack(mut w: Wire,raw: [u8],signal: bool) -> (u8,Vec<u8>) {
+    if raw.len() < 29 || raw.len() > (if signal { 2100 } else { 1108 }) || w.recv_key.len() != 32 { return (0,[]) }
+    let kind = raw[8]
+    let index = raw[9].to_u64()
+    let n = raw[10].to_u64()
+    if kind > 4 || (kind == 0) != signal || raw[11] != 0 || n > 183 || index >= n || (kind != 3 && n != 1) { return (0,[]) }
+    let seq: u64 = 0
+    for i in 0..8u64 { seq = (seq<<8) | raw[7-i].to_u64() }
+    if seq <= w.last[kind.to_u64()] { return (0,[]) }
+    let data = std.bytes.Bytes.new()
+    if (try std.crypto.aes_gcm_open(w.recv_key,raw[0..12],"pulse-direct-v1",raw[12..raw.len()],mut data)) is .Err(_) { return (0,[]) }
+    if kind != 3 {
+        if kind == 2 && data.view_of().len() != 960 { return (0,[]) }
+        w.last[kind.to_u64()] = seq
+        return (kind,data.view_of().to_vec())
+    }
+    if seq < w.frame { return (0,[]) }
+    if seq != w.frame {
+        w.parts = []; w.frame = seq; w.count = 0
+        for _i in 0..n { w.parts.push([]) }
+    }
+    if w.parts.len() != n || !w.parts[index].is_empty() { return (0,[]) }
+    w.parts[index] = data.view_of().to_vec(); w.count += 1
+    if w.count != n { return (0,[]) }
+    let full = std.bytes.Bytes.new()
+    for part in w.parts { full.push_bytes(part) }
+    w.last[3] = seq; w.parts = []
+    (kind,full.view_of().to_vec())
+}
+fn call_send(link: IceLink,mut w: Wire,kind: u8,bytes: [u8]) needs {Ice} {
+    if bytes.len() == 0 || bytes.len() > 196608 || w.send_key.len() != 32 || link.handle == 0 { return }
+    w.seq += 1
+    let n = (bytes.len()+1079)/1080
+    for i in 0..n {
+        let raw = packet(w.send_key,w.seq,kind,i,n,bytes[i*1080..std.num.min(bytes.len(),(i+1)*1080)])
+        if raw.is_empty() || Ice.send(link.handle,raw) != 0 { break }
+    }
+}
+fn ephemeral(seed: [u8]) -> str { std.enc.hex_str(std.crypto.x25519_public(tls.array32(seed))) }
+
+test "native peer authenticates fragments, reassembles reordered video and rejects replays" {
+    let a = Vec.filled<u8>(32,11)
+    let b = Vec.filled<u8>(32,22)
+    let tx = Wire {}
+    let rx = Wire {}
+    let id = "0123456789abcdef0123456789abcdef"
+    assert call_keys(mut tx,a,ephemeral(b),id,"alice","bob")
+    assert call_keys(mut rx,b,ephemeral(a),id,"bob","alice")
+    let head = packet(tx.send_key,1,3,0,2,"jpeg")
+    let tail = packet(tx.send_key,1,3,1,2,"data")
+    let bad = head.clone()
+    bad[12] = bad[12] ^ 1
+    let (_,x) = unpack(mut rx,bad,false)
+    let (_,y) = unpack(mut rx,tail,false)
+    let (kind,z) = unpack(mut rx,head,false)
+    let (_,r) = unpack(mut rx,head,false)
+    assert x.is_empty() && y.is_empty() && kind == 3 && z.len() == 8 && z[4] == 100 && r.is_empty()
+}

@@ -78,6 +78,9 @@ fn club_item(s: State,i: u64,mut v: ui.View<Msg>) {
                     btn(mut v,"like","👍  ${p.likes.len()}",act("like",i),if p.likes.contains(c.me) { a } else { CARD })
                     btn(mut v,"fire","🔥  ${p.fires.len()}",act("fire",i),if p.fires.contains(c.me) { a } else { CARD })
                     btn(mut v,"reply","Thread",act("thread",i))
+                    if active && !mine && s.call.status == "" && permitted(s.online,e.author) {
+                        btn(mut v,"dial","Call · shares IP",act("dial_peer",i),a)
+                    }
                 }
             }
             if active {
@@ -119,6 +122,23 @@ fn club_view(s: State,mut v: ui.View<Msg>) {
                 }
                 if !c.blocked.is_empty() { btn(mut v,"reset","Show hidden authors",act("reset_blocks")) }
                 txt(mut v,"Encrypted · Signed by device · All invite holders can read",12.0,MUTED)
+            }
+            if s.call.status != "" || s.call.incoming != "" {
+                v.row("direct",ui.Box {align:.Center,gap:8.0}) {mut v =>
+                    txt(mut v,s.call.name,14.0,INK,true)
+                    if s.call.incoming != "" {
+                        txt(mut v,"Incoming call · shares IP",13.0,SOFT)
+                        btn(mut v,"accept","Accept",act("pick_up"),a)
+                        btn(mut v,"decline","Decline",act("decline"))
+                    } else {
+                        txt(mut v,s.call.status,13.0,SOFT)
+                        if s.call.live {
+                            btn(mut v,"mic",if s.call.mic { "Mute" } else { "Turn mic on" },act("mic_direct"))
+                            btn(mut v,"cam",if s.call.camera { "Stop video" } else { "Turn camera on" },act("cam_direct"))
+                        }
+                        btn(mut v,"end","Hang up",act("hangup"),a)
+                    }
+                }
             }
             line(mut v,"line")
             let matches: Vec<u64> = []

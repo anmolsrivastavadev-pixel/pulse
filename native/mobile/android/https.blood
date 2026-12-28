@@ -1,0 +1,27 @@
+namespace pulse
+
+layer MobileNetwork: PhoneNetwork needs {http.Client} {
+    fn post(secret: str,payload: str,permit: str) -> str {
+        if !hex_token(secret,64) || payload.len() > 16000 { return "" }
+        let req = http.ClientRequest.post(HISTORY_API).with_json_body(payload)
+        if permit == "" {
+            let token = std.enc.hex_str(history_key(secret,"history-access-v2"))
+            req = req.with_header("origin","https://anmolsrivastavadev-pixel.github.io") ?? return ""
+            req = req.with_header("authorization","Bearer $token") ?? return ""
+        } else {
+            if !hex_token(permit,128) { return "" }
+            req = http.ClientRequest.post(CLUB_API).with_json_body(std.json.encode(CloudParcel {
+                access:access_token(secret),permit:permit.clone(),data:payload.clone()
+            }))
+        }
+        let res = http.Client.execute(req) ?? return ""
+        if res.status != 200 { return "" }
+        let body = res.text() ?? return ""
+        if body.len() > 1048576 { return "" }
+        body.clone()
+    }
+}
+@c_fn("pulse_worker")
+pub fn worker(arg: u64) -> u64 {
+    provide {Bridge,std.sys.Host,http.DnsLookup,http.ClientFetch(http.ClientFetchConfig.default()),MobileNetwork} { run_phone(arg) }
+}

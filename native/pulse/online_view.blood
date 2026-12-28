@@ -55,7 +55,7 @@ fn room_event(mut s: State,mut job: Job,move m: Msg,mut c: ui.Cmds<Msg>) needs {
     if s.online.club.owner == "" { online_tick(mut s,mut job) } else { club_tick(mut s,mut job) }
     if !s.online.scheduled {
         s.online.scheduled = true
-        c.after(std.time.millis(if job is .Idle { 600 } else { 120 }),.CloudTick)
+        c.after(std.time.millis(if s.call.status != "" { 25 } else if job is .Idle { 600 } else { 120 }),.CloudTick)
     }
 }
 
