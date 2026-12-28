@@ -45,7 +45,7 @@ fn element(env: JniEnv,a: JObject,parent: JObject,id: i32,cls: str,weight: bool 
     invoke(env,v,"android/view/View","setId","(I)V",[JValue.from_i32(id)])?
     if !parent.is_null() {
         let p = find_class(env,"android/widget/LinearLayout$$LayoutParams")?
-        let button = id <= 9 || id == 20
+        let button = id <= 9 || id == 20 || id == 25
         let params = new_object_a(env,p,get_method_id(env,p,"<init>","(IIF)V")?,[
             JValue.from_i32(if button { 0 } else if id == 23 { 180 } else { -1 }),JValue.from_i32(if id == 23 { 240 } else if id == 24 { 390 } else if weight { 0 } else { -2 }),JValue.from_f32(if button || weight { 1.0 } else { 0.0 })])?
         if id == 23 { set_int_field(env,params,get_field_id(env,p,"gravity","I")?,1)? }
@@ -107,6 +107,9 @@ fn show(env: JniEnv,a: JObject) needs {std.Unsafe,JniCall} fails {JniError} {
         invoke(env,v,"android/view/View","setBackgroundColor","(I)V",[JValue.from_i32(color)])?
         caption(env,v,titles[i])?
     }
+    let alerts = element(env,a,bottom,25,"android/widget/ToggleButton")?
+    invoke(env,alerts,"android/widget/TextView","setAllCaps","(Z)V",[JValue.from_bool(false)])?
+    hide(env,alerts,true)?
     invoke(env,a,"android/app/Activity","setContentView","(Landroid/view/View;)V",[JValue.from_obj(root)])?
 }
 fn tick(env: JniEnv,a: JObject,fd: i32) -> bool needs {Bridge,std.Unsafe,JniCall} fails {JniError} {
@@ -121,6 +124,10 @@ fn tick(env: JniEnv,a: JObject,fd: i32) -> bool needs {Bridge,std.Unsafe,JniCall
             let _ = try exception_clear(env); let _ = try stop_preview(env,a); let _ = try exception_clear(env)
             let _ = Bridge.put(fd,std.json.encode(Input {action:15}),flags())
         }
+    }
+    if (try alert_toggle(env,a,fd,focused)) is .Err(_) {
+        let _ = try exception_clear(env)
+        put_string(env,get_view(env,a,11)?,"Open Android settings to allow Pulse notifications.")?
     }
     for i in [1u64,2,3,4,5,6,7,8,9,20] {
         let v = get_view(env,a,i.to_i32())?
@@ -156,6 +163,10 @@ fn tick(env: JniEnv,a: JObject,fd: i32) -> bool needs {Bridge,std.Unsafe,JniCall
     render_call(env,a,d)?
     put_string(env,get_view(env,a,10)?,d.title)?
     put_string(env,get_view(env,a,11)?,if d.topic == "" { d.note } else { "Topic copied. Subscribe in ntfy." })?
+    if (try display_alerts(env,a,d)) is .Err(_) {
+        let _ = try exception_clear(env)
+        put_string(env,get_view(env,a,11)?,"Could not show an alert. Check Android notification settings.")?
+    }
     put_string(env,get_view(env,a,13)?,d.log)?
     let view = get_view(env,a,16)?
     invoke(env,view,"android/widget/ScrollView","smoothScrollTo","(II)V",[JValue.from_i32(0),JValue.from_i32(999999)])?

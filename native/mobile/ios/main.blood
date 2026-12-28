@@ -1,6 +1,14 @@
 namespace pulse
 
 priv extern service Kit {
+    @c_symbol("pulse_subscribe") fn subscribe_fn() -> std.ffi.CFn<fn(u64,u64,u64)>
+    @c_symbol("pulse_event") fn event_fn() -> std.ffi.CFn<fn(u64,u64,u64,u64,u64)>
+    @c_symbol("pulse_redirect") fn redirect_fn() -> std.ffi.CFn<fn(u64,u64,u64,u64,u64,u64,u64)>
+    fn append(obj: u64,sel: u64,data: [u8]) = "objc_msgSend"
+    @c_symbol("pulse_authorized") fn permission_fn() -> std.ffi.CFn<fn(u64,u8,u64)>
+    @c_symbol("pulse_present") fn present_fn() -> std.ffi.CFn<fn(u64,u64,u64,u64,u64)>
+    @c_symbol("pulse_ready") fn ready_fn() -> std.ffi.CFn<fn(u64,u64,u64,u64) -> u8>
+    fn symbol(handle: u64,name: std.ffi.CStr) -> u64 = "dlsym"
     @c_symbol("pulse_background") fn background_fn() -> std.ffi.CFn<fn(u64,u64,u64)>
     fn bytes(obj: u64,sel: u64,mut data: [u8]) = "objc_msgSend"
     fn two(obj: u64,sel: u64,a: u64,b: u64) -> u64 = "objc_msgSend"

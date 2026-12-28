@@ -1,6 +1,9 @@
 namespace pulse
 
 struct Online {
+    filter: str = "", hint_pending: bool = false
+    listening: bool = false, retry_alerts: u64 = 0, next_hint: u64 = 0
+    alerts: bool = false, alert: str = "", alert_ready: bool = false
     club: Club = Club {}
     name: str = "", secret: str = "", channel: str = "general"
     list: Vec<Letter> = [], older: str = "", newest: str = "", busy: str = ""
@@ -91,12 +94,43 @@ fn club_page(mut o: Online,raw: str) -> bool {
         let row = o.club.pages.pop() ?? break
         ordered.push(move row)
     }
+    let start = o.club.acts.len()
     let n = accept_rows(mut o,ordered)
     if n != 0 || !o.club.ready { rebuild_club(mut o) }
+    if n != 0 && o.alerts && o.alert_ready {
+        let alert = alert_text(o,start)
+        if alert != "" && o.alert != "Group call started" { o.alert = move alert }
+    }
+    o.alert_ready = true
     o.club.before = ""
     o.club.ready = true
     o.status = if n < ordered.len() { "Skipped unverifiable activity" } else { "Community synced" }
     true
+}
+// Examine verified, ordered activity only after completing an initial sync.
+// Use fixed copy even for a mention. No sender or message goes to the OS.
+fn alert_text(o: Online,after: u64) -> str {
+    if after >= o.club.acts.len() { return "" }
+    let alert = ""
+    for i in after..o.club.acts.len() {
+        let e = o.club.acts[i]
+        if e.author == o.club.me || o.club.blocked.contains(e.author) || o.club.board.muted.contains(e.author) { continue }
+        if !o.club.board.channels.contains(e.channel) { continue }
+        if e.op == "meet" && e.text == "" && e.target == "" && !o.club.board.locked.contains(e.channel) {
+            let active = true
+            for j in i+1..o.club.acts.len() {
+                let later = o.club.acts[j]
+                if later.author == e.author && later.op == "depart" && later.target == e.id && later.text == e.id { active = false; break }
+            }
+            if active { return "Group call started" }
+        }
+        if e.op == "post" && alert == "" {
+            for p in o.club.board.posts {
+                if p.event.id == e.id && !p.hidden { alert = "New community activity"; break }
+            }
+        }
+    }
+    alert
 }
 fn push_topic(o: Online) -> str {
     if o.club.owner == "" || !o.club.board.push_enabled || !hex_token(o.secret,64) { return "" }
@@ -130,6 +164,6 @@ fn club_delay(o: Online,ok: bool) -> u64 {
     if !ok { return 30000 }
     if o.club.before != "" || !o.pending.is_empty() { return 0 }
     if o.idle_reads < 3 { return 12000 }
-    if o.idle_reads < 6 { return 60000 }
+    if o.idle_reads < 6 || (o.alerts && !o.listening) { return 60000 }
     900000
 }

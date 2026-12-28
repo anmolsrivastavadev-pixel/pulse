@@ -1,0 +1,72 @@
+namespace pulse
+
+// Only the signed community path supplies OS alerts. No arbitrary text is
+// forwarded, even if the display copy changes in a future client.
+fn take_desktop_alert(mut o: Online) -> str {
+    let alert = ""
+    std.mem.swap(mut alert,mut o.alert)
+    if !o.alerts || !o.alert_ready || o.club.owner == "" { return "" }
+    if alert == "New community activity" || alert == "Group call started" { return move alert }
+    ""
+}
+fn toggle_desktop_alerts(mut c: Client,on: bool) needs {std.sys.Env,std.sys.Fs} {
+    if c.remote.club.owner == "" || c.remote.secret == "" {
+        c.note = "Join an online community to use desktop alerts."
+        return
+    }
+    let stored = save("${remote_path(c.remote)}.alerts",if on { "on" } else { "off" })
+    c.remote.alerts = on
+    c.remote.alert = ""
+    if on { c.remote.due = 0; c.remote.idle_reads = 0 }
+    c.note = if on { "Desktop alerts enabled while Pulse is open." } else { "Desktop alerts muted." }
+    if !stored { c.note = "${c.note} Could not save this choice." }
+}
+fn desktop_command(input: str) -> bool {
+    let cmd = input.trim()
+    cmd == "/alerts" || cmd == "/mutealerts"
+}
+
+test "desktop notifications clear once and accept only generic alerts" {
+    let o = Online {alerts:true,alert_ready:true,club:Club {owner:"sample"}}
+    for body in ["New community activity","Group call started"] {
+        o.alert = body.clone()
+        assert take_desktop_alert(mut o) == body
+        assert take_desktop_alert(mut o) == ""
+    }
+    o.alert = "a private message"
+    assert take_desktop_alert(mut o) == "" && o.alert == ""
+    o.alert = "New community activity"
+    o.alerts = false
+    assert take_desktop_alert(mut o) == "" && o.alert == ""
+}
+test "local desktop commands do not leak to web rooms" {
+    provide {std.sys.Host,std.sys.Threads.Live} {
+        let c = Client {addr:"",ca:""}
+        let job: Job = .Idle
+        defer finish_job(move job)
+        for cmd in [" /alerts ","/mutealerts"] {
+            assert remote_step(mut c,mut job,4,"",cmd)
+            assert c.note.contains("community") && c.remote.pending.is_empty() && job is .Idle
+        }
+        assert !desktop_command("/alerts team")
+    }
+}
+test "first sync stays quiet and a signed new message alerts once" {
+    let a = digest("sender")
+    let me = device_id(digest("receiver"))
+    let key = digest("sample secret")
+    let owner = device_id(a)
+    let o = Online {alerts:true,secret:key.clone(),club:Club {owner:owner.clone(),me:me.clone()}}
+    for i in 1..3u64 {
+        let e = ClubEvent {id:digest("id$i")[0..32].clone(),author:owner.clone(),name:"Friend",time:1000+i,op:"post",text:"private"}
+        let nonce: [u8;12] = [0;12]
+        nonce[0] = i.to_u8()
+        let .Some(row) = sign_event(key,owner,a,e,nonce) else { assert false; return }
+        row.cursor = "$i"
+        let page = std.json.encode(HistoryPage {rows:[row.clone()]})
+        assert club_page(mut o,page)
+        assert take_desktop_alert(mut o) == (if i == 1 { "" } else { "New community activity" })
+        assert club_page(mut o,page)
+        assert take_desktop_alert(mut o) == ""
+    }
+}

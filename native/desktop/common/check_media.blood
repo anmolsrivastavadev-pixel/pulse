@@ -1,0 +1,68 @@
+namespace pulse
+
+// Exercise both directions without opening a physical device or an invite.
+// Inputs are GStreamer's synthetic generators. Outputs are in-memory appsinks.
+fn test_sample(p: Pipeline,limit: u64) -> Vec<u8> needs {AV,std.sys.Clock} {
+    for _i in 0..150u64 {
+        let data = sample_bytes(p,limit)
+        if !data.is_empty() { return move data }
+        pause(20)
+    }
+    []
+}
+fn test_playback(spec: std.ffi.CStr,input: [u8],limit: u64) -> Vec<u8> needs {AV,AQ,std.sys.Clock} {
+    let p = Pipeline {}
+    defer stop_pipeline(mut p)
+    if !make_pipeline(mut p,spec) { return [] }
+    let (core,_app) = gst_modules()
+    if core == 0 { return [] }
+    let lookup = AQ.sym(core,c"gst_bin_get_by_name")
+    if lookup == 0 { return [] }
+    let sink = AV.pair(lookup,p.root,c"verified".as_ptr())
+    if sink == 0 { return [] }
+    defer AV.drop(p.drop,sink)
+    render_sample(p,input,input.len()+1)
+    let verify = Pipeline {endpoint:sink,pull:p.pull,buffer:p.buffer,size:p.size,extract:p.extract,unref:p.unref}
+    test_sample(verify,limit)
+}
+fn check_desktop_media() -> u8 needs {AV,AQ,std.sys.Clock,std.sys.Stdio} {
+    let capture = Pipeline {}
+    defer stop_pipeline(mut capture)
+    if !make_pipeline(mut capture,c"audiotestsrc is-live=true wave=sine ! audioconvert ! audioresample ! audio/x-raw,format=S16LE,rate=16000,channels=1,layout=interleaved ! audiobuffersplit output-buffer-duration=3/100 ! appsink name=pulseio sync=false max-buffers=6 drop=true") {
+        std.sys.Stdio.eprintln("Could not start the GStreamer test source. Check libgstapp and audiobuffersplit.")
+        return 21
+    }
+    let pcm = test_sample(capture,FRAME)
+    if pcm.len() != FRAME {
+        std.sys.Stdio.eprintln("Missing 960-byte PCM frame.")
+        return 22
+    }
+    stop_pipeline(mut capture)
+    let played = test_playback(c"appsrc name=pulseio is-live=true do-timestamp=true format=time caps=audio/x-raw,format=S16LE,rate=16000,channels=1,layout=interleaved ! audioconvert ! audioresample ! appsink name=verified sync=false max-buffers=1 drop=true",pcm,FRAME)
+    if played.len() != FRAME || std.enc.hex_str(played) != std.enc.hex_str(pcm) {
+        std.sys.Stdio.eprintln("PCM round trip failed.")
+        return 23
+    }
+    let _ = try std.sys.Stdio.write_out("PCM OK · 960 bytes at 16 kHz, silent round trip\n")
+    if !make_pipeline(mut capture,c"videotestsrc is-live=true pattern=smpte ! videoconvert ! videoscale ! videorate ! video/x-raw,width=320,height=240,framerate=5/1 ! jpegenc quality=55 ! appsink name=pulseio max-buffers=1 drop=true sync=false") {
+        std.sys.Stdio.eprintln("Could not start videotestsrc or jpegenc.")
+        return 24
+    }
+    let jpeg = test_sample(capture,196608)
+    let .Some(head) = image.probe(jpeg,image.Caps {max_pixels:500000}) else {
+        std.sys.Stdio.eprintln("No readable test frame.")
+        return 25
+    }
+    if !(head.format is .Jpeg) || head.w != 320 || head.h != 240 {
+        std.sys.Stdio.eprintln("Unexpected JPEG dimensions or format.")
+        return 26
+    }
+    stop_pipeline(mut capture)
+    let pixels = test_playback(c"appsrc name=pulseio is-live=true do-timestamp=true format=time caps=image/jpeg,framerate=5/1 ! jpegdec ! videoconvert ! video/x-raw,format=RGB ! appsink name=verified sync=false max-buffers=1 drop=true",jpeg,320*240*3)
+    if pixels.len() != 320*240*3 {
+        std.sys.Stdio.eprintln("JPEG decode did not yield a full frame.")
+        return 27
+    }
+    let _ = try std.sys.Stdio.write_out("JPEG OK · 320x240, ${jpeg.len()} compressed bytes, ${pixels.len()} RGB bytes\n")
+    0
+}

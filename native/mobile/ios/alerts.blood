@@ -1,0 +1,119 @@
+namespace pulse
+
+// UIKit calls the completion block on a background queue. Only the main
+// thread may change the current community or touch its views.
+fn notification_center() -> u64 needs {Kit} {
+    Kit.send(Kit.cls(c"UNUserNotificationCenter"),Kit.sel(c"currentNotificationCenter"))
+}
+@c_fn("pulse_authorized")
+pub fn authorized(_block: u64,granted: u8,error: u64) {
+    provide {Kit} {
+        let pool = Kit.pool()
+        defer Kit.drain(pool)
+        let result = if error != 0 { 3u64 } else if granted != 0 { 1u64 } else { 2u64 }
+        let value = Kit.one(Kit.cls(c"NSNumber"),Kit.sel(c"numberWithInt:"),result)
+        Kit.associate(notification_center(),Kit.sel(c"pulsePermission"),value,769)
+    }
+}
+// 64-bit Darwin block ABI. This capture-free block, its descriptor and its
+// signature all live as long as the singleton center. Allocate it once.
+fn permission_block(center: u64) -> u64 needs {Kit,std.Unsafe} {
+    let key = Kit.sel(c"pulseAuthorizationBlock")
+    let previous = Kit.property(center,key)
+    if previous != 0 { return Kit.send(previous,Kit.sel(c"bytes")) }
+    let cls = Kit.symbol(18446744073709551614,c"_NSConcreteGlobalBlock")
+    if cls == 0 { return 0 }
+    let storage = Kit.one(Kit.cls(c"NSMutableData"),Kit.sel(c"dataWithLength:"),56)
+    let addr = Kit.send(storage,Kit.sel(c"mutableBytes"))
+    if addr == 0 { return 0 }
+    let p = std.ffi.MutPtr.from_raw<u64>(addr)
+    p.write(cls)
+    p.write_at(1,0x50000000)
+    p.write_at(2,Kit.permission_fn().raw())
+    p.write_at(3,addr+32)
+    p.write_at(4,0)
+    p.write_at(5,32)
+    p.write_at(6,c"v24@?0B8@16".as_ptr())
+    Kit.associate(center,key,storage,769)
+    addr
+}
+priv extern service AlertCompletion {
+    @indirect priv fn complete(fp: u64,block: u64,options: u64)
+}
+@c_fn("pulse_present")
+pub fn present(_delegate: u64,_cmd: u64,_center: u64,_notice: u64,block: u64) {
+    provide {std.Unsafe} { provide {AlertCompletion} {
+        if block == 0 { return }
+        let invoke = std.ffi.Ptr.from_raw<u64>(block).read_at(2)
+        // UNNotificationPresentationOptionList | Banner | Sound
+        if invoke != 0 { AlertCompletion.complete(invoke,block,26) }
+    } }
+}
+@c_fn("pulse_ready")
+pub fn ready_delegate(obj: u64,_cmd: u64,_app: u64,_options: u64) -> u8 {
+    provide {Kit} {
+        let _ = setup_stream()
+        let _ = Kit.one(notification_center(),Kit.sel(c"setDelegate:"),obj)
+        1
+    }
+}
+fn ask_permission(win: u64,button: u64) needs {Kit,std.Unsafe} {
+    let center = notification_center()
+    let callback = permission_block(center)
+    if callback == 0 { label(widget(win,11),"iOS notifications are unavailable."); return }
+    Kit.associate(center,Kit.sel(c"pulsePermission"),0,769)
+    let _ = Kit.one(button,Kit.sel(c"setEnabled:"),0)
+    label(widget(win,11),"Allow Pulse notifications for activity while connected.")
+    // UNAuthorizationOptionSound | Alert
+    let _ = Kit.two(center,Kit.sel(c"requestAuthorizationWithOptions:completionHandler:"),6,callback)
+}
+fn permission_result(win: u64,fd: i32) needs {Kit,Bridge} {
+    let button = widget(win,16)
+    if button == 0 || Kit.send(button,Kit.sel(c"isEnabled")) != 0 { return }
+    let center = notification_center()
+    let key = Kit.sel(c"pulsePermission")
+    let result = Kit.send(Kit.property(center,key),Kit.sel(c"intValue"))
+    if result == 0 { return }
+    Kit.associate(center,key,0,769)
+    let _ = Kit.one(button,Kit.sel(c"setEnabled:"),1)
+    if result == 1 {
+        if Bridge.put(fd,std.json.encode(Input {action:16}),flags()) <= 0 { label(widget(win,11),"Could not enable alerts. Try again.") }
+    } else {
+        label(widget(win,11),if result == 2 { "Enable Pulse in Settings → Notifications, then try again." } else { "Could not request alerts. Try again." })
+    }
+}
+fn alert_message(d: Display) -> str {
+    if !d.alerts || !d.joined || d.call == "" { return "" }
+    if d.alert == "Group call started" { return "Group call started" }
+    if d.alert == "New community activity" { return "New community activity" }
+    ""
+}
+fn paint_alerts(win: u64,d: Display) needs {Kit} {
+    let button = widget(win,16)
+    let _ = Kit.one(widget(win,32),Kit.sel(c"setHidden:"),if d.call == "" { 1 } else { 0 })
+    let _ = Kit.one(button,Kit.sel(c"setSelected:"),if d.alerts { 1 } else { 0 })
+    let _ = Kit.two(button,Kit.sel(c"setTitle:forState:"),if d.alerts { apple_string(c"Turn alerts off") } else { apple_string(c"Turn alerts on") },0)
+    if d.call == "" { let _ = Kit.one(button,Kit.sel(c"setEnabled:"),1) }
+    if d.alerts && !d.joined_call && d.call != "" { label(widget(win,22),if d.listening { "Live alerts · Group calls share IP addresses." } else { "Sync alerts · Group calls share IP addresses." }) }
+    let message = alert_message(d)
+    if message == "" { return }
+    let content = Kit.send(Kit.cls(c"UNMutableNotificationContent"),Kit.sel(c"new"))
+    defer Kit.release(content)
+    let _ = Kit.one(content,Kit.sel(c"setTitle:"),apple_string(c"Pulse"))
+    let _ = Kit.one(content,Kit.sel(c"setBody:"),string(message))
+    let _ = Kit.one(content,Kit.sel(c"setSound:"),Kit.send(Kit.cls(c"UNNotificationSound"),Kit.sel(c"defaultSound")))
+    let req = Kit.three(Kit.cls(c"UNNotificationRequest"),Kit.sel(c"requestWithIdentifier:content:trigger:"),apple_string(c"pulse.activity"),content,0)
+    if req != 0 { let _ = Kit.two(notification_center(),Kit.sel(c"addNotificationRequest:withCompletionHandler:"),req,0) }
+}
+test "iOS local alerts require opt-in and accept only the two fixed messages" {
+    let d = Display {title:"Secret",note:"",log:"Private",joined:true,clear:false,call:"Join call",alert:"Group call started"}
+    assert alert_message(d) == ""
+    d.alerts = true
+    assert alert_message(d) == "Group call started"
+    d.alert = d.log.clone()
+    assert alert_message(d) == ""
+    d.alert = "New community activity"
+    assert alert_message(d) == "New community activity"
+    d.joined = false
+    assert alert_message(d) == ""
+}

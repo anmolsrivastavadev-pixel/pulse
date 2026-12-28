@@ -37,5 +37,5 @@ layer MobileNetwork: PhoneNetwork needs {Kit} {
 }
 @c_fn("pulse_worker")
 pub fn worker(arg: u64) -> u64 {
-    provide {std.Unsafe,Ice,AQ,AV,Bridge,std.sys.Host,Kit,MobileNetwork} { run_phone(arg) }
+    provide {std.Unsafe,Ice,AQ,AV,Bridge,std.sys.Host,std.sys.Threads.Live,Kit,MobileNetwork} { run_phone(arg) }
 }

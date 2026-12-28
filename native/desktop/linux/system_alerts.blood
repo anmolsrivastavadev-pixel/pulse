@@ -1,0 +1,34 @@
+namespace pulse
+
+// libnotify is optional. Keep one module handle for the app lifetime, like
+// GTK itself. A machine without a desktop notification service can still chat.
+struct DesktopNotifier {
+    tried: bool = false, init: u64 = 0, create: u64 = 0, show: u64 = 0
+    urgent: bool = false
+}
+fn clear_desktop_notifier(mut n: DesktopNotifier,frame: u64) needs {Native} {
+    if n.urgent { Native.urgency(frame,0); n.urgent = false }
+}
+fn send_desktop_alert(mut n: DesktopNotifier,frame: u64,alert: str) -> bool needs {Native,AQ} {
+    if !n.tried {
+        n.tried = true
+        let lib = AQ.load(c"libnotify.so.4",2)
+        if lib != 0 {
+            n.init = AQ.sym(lib,c"notify_init")
+            n.create = AQ.sym(lib,c"notify_notification_new")
+            n.show = AQ.sym(lib,c"notify_notification_show")
+        }
+    }
+    if n.init != 0 && n.create != 0 && n.show != 0 && Native.notify_init(n.init,c"Pulse".as_ptr()) != 0 {
+        let text = if alert == "Group call started" { c"Group call started" } else { c"New community activity" }
+        let item = Native.notification(n.create,c"Pulse".as_ptr(),text.as_ptr(),0)
+        if item != 0 {
+            let shown = Native.display_notification(n.show,item,0)
+            Native.release(item)
+            if shown != 0 { return true }
+        }
+    }
+    Native.urgency(frame,1)
+    n.urgent = true
+    false
+}

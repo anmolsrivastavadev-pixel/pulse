@@ -10,7 +10,7 @@ struct Client {
     title: str = "Pulse   /   Connect", log: str = "", note: str = "", next: u64 = 0
 }
 struct Window {
-    call: u64, mic: u64, cam: u64, conference: u64
+    call: u64, mic: u64, cam: u64, conference: u64, alerts: u64, delivery: u64
     frame: u64, heading: u64, feed: u64, compose: u64, password: u64, login: u64
     back: u64, forward: u64, send: u64, status: u64
 }
@@ -76,20 +76,31 @@ fn chat_step(mut c: Client,event: u64,secret: str,input: str) -> bool needs {std
 pub fn main() -> u8 {
     provide {std.Unsafe} { provide {Ice,AQ,AV,std.sys.Host,Native,std.sys.Threads.Live} {
         let args = std.os.args()
+        if args.len() == 1 && args[0] == "--check-media" { return check_desktop_media() }
         let target = if args.len() == 0 { LOCAL } else { args[0].clone() }
         let ca = std.sys.Fs.read_text("ca.pem") ?? ""
         let c = Client {addr: target.clone(),ca: move ca,note: target.clone(),log: "Online chat  ·  Paste a community code or full web invite above.\nType your name in the message box, then click Connect.\n\nPrivate server  ·  Enter a profile key or a 24-character link code.\nUse the message box for your authenticator code when linking."}
         let .Some(w) = open_window() else { return 2 }
         defer dispose(w)
+        let listener: Listener = .Idle
+        defer end_listener(move listener)
+        let notifier = DesktopNotifier {}
+        defer clear_desktop_notifier(mut notifier,w.frame)
         let job: Job = .Idle
         defer finish_job(move job)
         let q = Conference {}
         defer release_group(mut q.g)
+        let delivery = ""
         let previous = ""
         let last = ""
         loop {
             let event = events(w)
             if event == 9 { break }
+            listen_tick(mut c.remote,mut listener,millis_now())
+            let hint = if c.remote.club.owner == "" { "" } else if c.remote.alerts {
+                if c.remote.listening { "Push live · ntfy.sh" } else { "Alerts on sync" }
+            } else if c.remote.club.board.push_enabled { "Off · uses ntfy.sh" } else { "Alerts off" }
+            if hint != delivery { put(w.delivery,hint); delivery = move hint }
             if event >= 7 && c.remote.club.owner == "" { put(w.status,"Join an online community to use native calls."); continue }
             step_call(mut c,mut q,event)
             let status = if q.g.room == "" { "Group calls share IP addresses. Requires GStreamer." } else { conference_status(q) }
@@ -106,11 +117,22 @@ pub fn main() -> u8 {
                 let secret = if event == 1 { read(w.password) } else { "" }
                 let input = if event != 0 { read(w.compose) } else { "" }
                 if event == 1 { put(w.password,"") }
-                if (event == 2 || event == 3) && input != "" { c.note = "Send or clear your draft before changing rooms." }
+                if event == 5 { toggle_desktop_alerts(mut c,!c.remote.alerts) }
+                else if event == 4 && c.remote.secret == "" && desktop_command(input) {
+                    c.note = "Join an online community to use desktop alerts."
+                    put(w.compose,"")
+                }
+                else if (event == 2 || event == 3) && input != "" { c.note = "Send or clear your draft before changing rooms." }
                 else if c.remote.secret != "" || (event == 1 && c.snapshot.me == 0 && (secret.trim().starts_with(CLUB_PREFIX) || secret.trim().starts_with(INVITE_PREFIX))) {
                     if remote_step(mut c,mut job,event,secret,input) { put(w.compose,"") }
                 }
                 else if chat_step(mut c,event,secret,input) { put(w.compose,"") }
+                let alert = take_desktop_alert(mut c.remote)
+                if !c.remote.alerts { clear_desktop_notifier(mut notifier,w.frame) }
+                else if alert != "" && !send_desktop_alert(mut notifier,w.frame,alert) {
+                    c.note = "$alert. Check desktop notification settings."
+                }
+                put(w.alerts,if c.remote.alerts { "Mute alerts" } else { "Enable alerts" })
                 put(w.heading,c.title); put(w.status,c.note)
                 put(w.login,if c.snapshot.me > 0 || c.remote.secret != "" { "Disconnect" } else { "Connect" })
                 if last != c.log || last == "" { show_feed(w.feed,c.log); last = c.log.clone() }

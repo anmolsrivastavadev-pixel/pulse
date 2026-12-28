@@ -18,6 +18,10 @@ pub fn launch(argc: i32,argv: u64) -> i32 {
         let delegate = Kit.subclass(Kit.cls(c"UIResponder"),c"PulseDelegate",0)
         if delegate == 0 { return 6 }
         if Kit.attach(delegate,Kit.proto(c"UIApplicationDelegate")) == 0 { return 8 }
+        // UNUserNotificationCenter checks the optional selector directly.
+        // Attaching another protocol before registration crashes the iOS 27 runtime.
+        if Kit.method(delegate,Kit.sel(c"application:didFinishLaunchingWithOptions:"),Kit.ready_fn().raw(),c"B@:@@") == 0 { return 12 }
+        if Kit.method(delegate,Kit.sel(c"userNotificationCenter:willPresentNotification:withCompletionHandler:"),Kit.present_fn().raw(),c"v@:@@@?") == 0 { return 13 }
         Kit.register(delegate)
         Kit.run(argc,argv,0,apple_string(c"PulseDelegate"))
     }

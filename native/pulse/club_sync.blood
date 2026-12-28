@@ -77,6 +77,7 @@ fn enter_club(mut s: State,op: str,index: u64 = 0) needs {std.sys.Process,std.sy
     else { s.note = "Copy your community code before leaving. Keychain did not save it." }
 }
 fn club_tick(mut s: State,mut job: Job) needs {std.sys.Fs,std.sys.Clock,std.sys.Threads,std.sys.Process,ui.desktop.Host} {
+    s.online.alerts = s.prefs.alerts
     let now = millis_now()
     let done = match job { .Running(t) => std.sys.Thread.is_finished(t), .Idle => false }
     if done {
@@ -93,7 +94,6 @@ fn club_tick(mut s: State,mut job: Job) needs {std.sys.Fs,std.sys.Clock,std.sys.
             }
         } else {
             let start = s.online.club.acts.len()
-            let ready = s.online.club.ready
             ok = club_page(mut s.online,raw)
             if ok && s.online.club.before == "" {
                 if s.online.club.acts.len() > start { s.online.idle_reads = 0 } else { s.online.idle_reads += 1 }
@@ -102,13 +102,11 @@ fn club_tick(mut s: State,mut job: Job) needs {std.sys.Fs,std.sys.Clock,std.sys.
                 remember_community(mut s)
                 if save(club_path(s),std.json.encode(s.online.club.saved)) { let _ = cache_outbox(s) }
                 else { s.note = "Could not save the offline history." }
-                if ready && s.prefs.alerts {
-                    for i in start..s.online.club.acts.len() {
-                        let x = s.online.club.acts[i]
-                        if x.op == "post" && x.author != s.online.club.me && !s.online.club.blocked.contains(x.author) && !s.online.club.board.muted.contains(x.author) {
-                            let _ = try ui.desktop.notify(ui.desktop.Notification {title:"Pulse",body:"New community message"})
-                            break
-                        }
+                if s.online.alert != "" && s.prefs.alerts {
+                    let body = s.online.alert.clone()
+                    s.online.alert = ""
+                    if (try ui.desktop.notify(ui.desktop.Notification {title:"Pulse",body:move body})) is .Err(_) {
+                        s.note = "Check notification permission in macOS settings."
                     }
                 }
             }

@@ -1,0 +1,53 @@
+namespace pulse
+
+// A public topic is only a wake-up hint. Never display the payload, trust
+// its author, or send a write as a result of a push. Normal sync verifies
+// signatures, applies moderation, and suppresses old or duplicate messages.
+@derive(std.Json)
+struct WakeEvent { event: str, topic: str, message: str = "" }
+fn wake_event(raw: str,topic: str) -> bool {
+    if raw.len() > 8192 { return false }
+    let item = std.json.decode<WakeEvent>(raw) ?? return false
+    item.event == "message" && item.topic == topic && item.message == "New community activity. Open Pulse to catch up."
+}
+struct Listen { topic: str, tx: std.sync.Sink<u8> }
+enum Listener { Idle, Live { thread: std.sys.Thread<u8>, inbox: std.sync.Channel<u8>, topic: str } }
+fn end_listener(move l: Listener) {
+    if move l is .Live {thread,inbox,topic:_} {
+        std.sync.Channel.release(move inbox)
+        let _ = std.sys.Thread.join(move thread)
+    }
+}
+fn listen_tick(mut o: Online,mut l: Listener,now: u64) needs {std.sys.Threads,std.sys.Net,std.sys.Poll,std.sys.Clock,std.sys.Random,std.sys.TlsRoots,std.sys.Dns} {
+    let want = if o.alerts && o.alert_ready { push_topic(o) } else { "" }
+    if l is .Live {thread,inbox,topic} {
+        if want != topic || std.sys.Thread.is_finished(thread) {
+            end_listener(move l)
+            l = .Idle
+            o.listening = false; o.hint_pending = false
+            if o.alerts { o.due = 0 }
+            o.retry_alerts = now+30000
+            return
+        }
+        while inbox.try_recv() is .Ok(code) {
+            if code == 1 { o.listening = true }
+            if code == 2 { o.hint_pending = true }
+        }
+        if want != "" && o.hint_pending && now >= o.next_hint && o.busy == "" {
+            o.due = 0; o.next_hint = now+3000; o.hint_pending = false
+        }
+        return
+    }
+    if want == "" || now < o.retry_alerts { return }
+    let inbox = std.sync.Channel.new<u8>(16)
+    let task = Listen {topic:want.clone(),tx:inbox.sink()}
+    match std.sys.Thread.spawn(move task,{move item => listen(move item)}) {
+        .Ok(t) => { end_listener(move l); l = .Live {thread:move t,inbox:move inbox,topic:move want} }
+        .Err(failure) => {
+            let Listen {topic:_,tx} = move failure.arg
+            std.sync.Sink.release(move tx)
+            std.sync.Channel.release(move inbox)
+            o.retry_alerts = now+30000
+        }
+    }
+}

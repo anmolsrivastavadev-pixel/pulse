@@ -7,6 +7,10 @@ struct Event {
     time: u32 = 0, x: i32 = 0, y: i32 = 0, reserved: u32 = 0
 }
 priv extern service Native {
+    fn tray(command: u32,mut data: Tray) -> i32 = "Shell_NotifyIconW"
+    fn system_icon(instance: u64,resource: u64) -> u64 = "LoadIconW"
+    fn show_window(hwnd: u64,cmd: i32) -> i32 = "ShowWindow"
+    fn foreground(hwnd: u64) -> i32 = "SetForegroundWindow"
     fn module(name: u64) -> u64 = "GetModuleHandleW"
     fn create(extra: u32,@ptr kind: [u16],@ptr text: [u16],style: u32,x: i32,y: i32,width: i32,height: i32,parent: u64,id: u64,instance: u64,param: u64) -> u64 = "CreateWindowExW"
     fn set(hwnd: u64,@ptr text: [u16]) -> i32 = "SetWindowTextW"
@@ -35,6 +39,8 @@ fn open_window() -> Option<Window> needs {Native} {
     if frame == 0 { return .None }
     let _ = control(frame,"STATIC","Invite or profile key",18,20,175,24)
     let w = Window {
+        delivery: control(frame,"STATIC","",604,586,167,24)
+        alerts: control(frame,"BUTTON","Enable alerts",432,580,162,31)
         call: control(frame,"BUTTON","Group call",18,580,130,31)
         mic: control(frame,"BUTTON","Mic on",156,580,130,31)
         cam: control(frame,"BUTTON","Video on",294,580,130,31)
@@ -67,6 +73,11 @@ fn show_feed(widget: u64,value: str) needs {Native} {
 fn events(w: Window) -> u64 needs {Native} {
     let msg = Event {}
     while Native.peek(mut msg,0,0,0,1) != 0 {
+        if msg.hwnd == w.frame && msg.message == 0x8031 && msg.wp == 1 && (msg.lp == 0x405 || msg.lp == 0x202) {
+            let _ = Native.show_window(w.frame,9)
+            let _ = Native.foreground(w.frame)
+            continue
+        }
         if msg.message == 0x12 { return 9 }
         let click = msg.message == 0x202 || (msg.message == 0x101 && msg.wp == 32)
         if msg.message == 0x100 && msg.wp == 13 {
@@ -80,6 +91,7 @@ fn events(w: Window) -> u64 needs {Native} {
             if msg.hwnd == w.back { return 2 }
             if msg.hwnd == w.forward { return 3 }
             if msg.hwnd == w.send { return 4 }
+            if msg.hwnd == w.alerts { return 5 }
             if msg.hwnd == w.call { return 7 }
             if msg.hwnd == w.mic { return 8 }
             if msg.hwnd == w.cam { return 10 }

@@ -4,6 +4,9 @@ fn phone_action(mut c: Client,m: Input) -> bool needs {std.sys.Clock,std.sys.Env
     if m.action == 1 {
         if c.remote.secret != "" { c = Client {log:"Disconnected. Enter an invite and a name to join again."}; return true }
         if !remote_open(mut c,m.invite.trim(),m.body.trim()) { return false }
+        if c.remote.club.owner != "" {
+            c.remote.alerts = (std.sys.Fs.read_text("${remote_path(c.remote)}.alerts") ?? "") == "on"
+        }
         remote_feed(mut c)
         return true
     }
@@ -11,10 +14,12 @@ fn phone_action(mut c: Client,m: Input) -> bool needs {std.sys.Clock,std.sys.Env
     if m.action == 2 || m.action == 3 {
         let n = c.remote.club.board.channels.len()
         c.pos = if m.action == 2 { (c.pos+n-1)%n } else { (c.pos+1)%n }
+        c.remote.filter = ""
         c.remote.channel = c.remote.club.board.channels[c.pos].clone()
         remote_feed(mut c)
     }
     if m.action == 4 {
+        if c.remote.club.owner != "" && m.body.trim().starts_with("/") { return channel_command(mut c,m.body.trim()) }
         if !remote_send(mut c.remote,m.body.trim()) { c.note = "Check sync, permissions and message length."; return false }
         c.note = "Sending…"
         return true

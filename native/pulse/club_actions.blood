@@ -42,7 +42,13 @@ fn club_action(mut s: State,op: str,i: u64) needs {std.sys.Process,std.sys.Fs,st
     }
     if op == "cancel_edit" { s.online.club.edit = ""; s.draft = ""; return }
     if op == "reload" { s.online.idle_reads = 0; s.online.due = 0; s.note = ""; return }
-    if op == "alerts" { s.prefs.alerts = !s.prefs.alerts; prefs(mut s); return }
+    if op == "alerts" {
+        s.prefs.alerts = !s.prefs.alerts
+        s.online.alerts = s.prefs.alerts
+        s.online.alert = ""; s.online.due = 0; s.online.retry_alerts = 0
+        s.note = if !s.prefs.alerts { "Alerts off." } else if s.online.club.board.push_enabled { "Connecting to ntfy.sh for live alerts." } else { "Alerts on during sync. The owner can also enable live push." }
+        prefs(mut s); return
+    }
     if op == "more" { s.online.limit += 40; return }
     if op == "reset_blocks" { s.online.club.blocked.clear(); return }
     if op == "rename" || op == "channel" {

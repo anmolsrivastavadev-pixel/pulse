@@ -1,4 +1,4 @@
-# Pulse mobile 0.16 preview
+# Pulse mobile 0.17 preview
 
 Android and iOS share the desktop community format, local encryption, signature checks and persistent queue. Android uses native views through JNI. iOS uses UIKit and Foundation. Neither app embeds a browser. The optional **Web call** button hands a separate Pulse Web link to the system browser. It shares that room’s secret with the browser. The browser edition uses JavaScript.
 
@@ -8,7 +8,13 @@ Android and iOS share the desktop community format, local encryption, signature 
 2. Check for **Community synced**. **Prev** and **Next** change channels. **Sync** checks immediately. Enter a short message and tap **Send**. Wait for the pending count to reach zero.
 3. Keep your invite somewhere private. Tap **Leave** to disconnect. Reopen with the same invite to retry queued messages. Reinstalling the app can lose the signing key, pending messages and local cache.
 
-The feed shows the last 40 posts per channel with shortened previews. Everyone with the code can read all channels, including historical posts. On-device signing keys are files in the app sandbox. This is an early preview for trusted groups. Native calls use the foreground app. Background delivery is best effort through a separate [ntfy subscription](../../README.md#get-optional-push-alerts).
+The feed shows the last 40 posts per channel with shortened previews. Everyone with the code can read all channels, including historical posts. On-device signing keys are files in the app sandbox. This is an early preview for trusted groups. Native calls use the foreground app. See [notification setup](../../README.md#get-optional-push-alerts) for optional background delivery.
+
+## Community tools and alerts
+
+Send `/help` for [community commands](../../README.md#community-tools-on-phones-windows-and-linux). Try `/mentions` and `/back`. Type `//` to send a literal slash. Commands apply to signed communities.
+
+Turn on alerts in the call or message controls and grant notification permission. Pulse remembers your choice per community. It can show generic native notifications during sync while running. If the community owner has enabled ntfy push, the built-in listener uses ntfy.sh for wake-up hints. The first sync does not notify. Switching off alerts disconnects the listener. Operating system suspension and force-quit can interrupt delivery. The separate **ntfy** button copies the topic for the optional companion app.
 
 ## Join a group call
 
@@ -20,7 +26,7 @@ The older WebView preview is available in the [0.14 source tree](https://github.
 
 ## Install
 
-The Android APK is a locally signed test build for ARM64 and API 28 or newer. It has no Play Store listing. Use a test phone or emulator. With Android SDK platform tools and a connected test device, run `adb install -r Pulse-Blood-0.16-Android-arm64.apk`.
+The Android APK is a locally signed test build for ARM64 and API 28 or newer. It has no Play Store listing. Use a test phone or emulator. With Android SDK platform tools and a connected test device, run `adb install -r Pulse-Blood-0.17-Android-arm64.apk`.
 
 The simulator ZIP requires an Apple silicon Mac with Xcode. Extract it and drag Pulse.app onto a booted iPhone simulator. The separate unsigned iPhone build needs developer signing and provisioning before installation. Neither package provides App Store or TestFlight distribution.
 
@@ -38,7 +44,11 @@ for f in archive clubs club_log ice mesh direct roster adaptive packets publish 
 do
     cp "native/pulse/$f.blood" "$stage/"
 done
-if [ "$os" = ios ]; then cp native/pulse/voice.blood native/pulse/apple_camera.blood "$stage/"; fi
+if [ "$os" = ios ]; then
+    cp native/pulse/voice.blood native/pulse/apple_camera.blood "$stage/"
+else
+    cp native/pulse/live_alerts.blood native/pulse/alert_transport.blood "$stage/"
+fi
 cd "$stage"
 blood check
 ```
@@ -91,7 +101,7 @@ mkdir Pulse.app
 cp "$src/ios/Info.plist" Pulse.app/
 cp "$src/android/res/drawable-nodpi/pulse.png" Pulse.app/PulseIcon.png
 blood build --target ios-sim-arm64 --emit staticlib --emit-header ios.h -o ios.a
-xcrun --sdk iphonesimulator clang -target arm64-apple-ios17.4-simulator -isysroot "$(xcrun --sdk iphonesimulator --show-sdk-path)" -Wl,-alias,_pulse_apple_main,_main -Wl,-u,_pulse_apple_main ios.a "$ICE_LIB" -framework CoreVideo -framework CoreImage -framework AVFoundation -framework AudioToolbox -framework CoreMedia -lobjc -framework UIKit -framework Foundation -framework Security -framework CoreFoundation -o Pulse.app/Pulse
+xcrun --sdk iphonesimulator clang -target arm64-apple-ios17.4-simulator -isysroot "$(xcrun --sdk iphonesimulator --show-sdk-path)" -Wl,-alias,_pulse_apple_main,_main -Wl,-u,_pulse_apple_main ios.a "$ICE_LIB" -framework CoreVideo -framework CoreImage -framework AVFoundation -framework AudioToolbox -framework CoreMedia -lobjc -framework UIKit -framework UserNotifications -framework Foundation -framework Security -framework CoreFoundation -o Pulse.app/Pulse
 codesign -s - -f Pulse.app
 xcrun simctl install booted Pulse.app
 xcrun simctl launch booted chat.pulse.blood.preview

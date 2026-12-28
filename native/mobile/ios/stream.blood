@@ -1,0 +1,143 @@
+namespace pulse
+
+// iOS uses an ephemeral Foundation session for TLS trust and the ntfy
+// newline-delimited JSON stream. Hints only trigger signed history sync.
+@derive(std.Json)
+struct WakeEvent { event: str, topic: str, message: str = "" }
+fn wake_code(raw: str,topic: str) -> u64 {
+    if raw.len() > 8192 { return 0 }
+    let item = std.json.decode<WakeEvent>(raw) ?? return 0
+    if item.topic != topic { return 0 }
+    if item.event == "open" || item.event == "keepalive" { return 1 }
+    if item.event == "message" && item.message == "New community activity. Open Pulse to catch up." { return 2 }
+    0
+}
+fn setup_stream() -> bool needs {Kit} {
+    let cls = Kit.subclass(Kit.cls(c"NSObject"),c"PulseStream",0)
+    if cls == 0 { return false }
+    let proto = Kit.proto(c"NSURLSessionDataDelegate")
+    if proto != 0 { let _ = Kit.attach(cls,proto) }
+    if Kit.method(cls,Kit.sel(c"pulseSubscribe:"),Kit.subscribe_fn().raw(),c"v@:@") == 0 { return false }
+    if Kit.method(cls,Kit.sel(c"URLSession:dataTask:didReceiveData:"),Kit.event_fn().raw(),c"v@:@@@") == 0 { return false }
+    if Kit.method(cls,Kit.sel(c"URLSession:task:willPerformHTTPRedirection:newRequest:completionHandler:"),Kit.redirect_fn().raw(),c"v@:@@@@@?") == 0 { return false }
+    Kit.register(cls)
+    true
+}
+@c_fn("pulse_subscribe")
+pub fn subscribe(sink: u64,_sel: u64,topic: u64) {
+    provide {Kit} {
+        let cfg = Kit.send(Kit.cls(c"NSURLSessionConfiguration"),Kit.sel(c"ephemeralSessionConfiguration"))
+        let _ = Kit.one(cfg,Kit.sel(c"setHTTPCookieStorage:"),0)
+        let _ = Kit.one(cfg,Kit.sel(c"setURLCache:"),0)
+        let _ = Kit.scalar(cfg,Kit.sel(c"setTimeoutIntervalForRequest:"),120.0)
+        let session = Kit.three(Kit.cls(c"NSURLSession"),Kit.sel(c"sessionWithConfiguration:delegate:delegateQueue:"),cfg,sink,0)
+        let prefix = Kit.one(apple_string(c"https://ntfy.sh/"),Kit.sel(c"stringByAppendingString:"),topic)
+        let path = Kit.one(prefix,Kit.sel(c"stringByAppendingString:"),apple_string(c"/json"))
+        let url = Kit.one(Kit.cls(c"NSURL"),Kit.sel(c"URLWithString:"),path)
+        let task = Kit.one(session,Kit.sel(c"dataTaskWithURL:"),url)
+        Kit.associate(sink,Kit.sel(c"pulseSession"),session,769)
+        Kit.associate(sink,Kit.sel(c"pulseTask"),task,769)
+        Kit.associate(sink,Kit.sel(c"pulseTopic"),Kit.one(topic,Kit.sel(c"dataUsingEncoding:"),4),769)
+        Kit.associate(sink,Kit.sel(c"pulseBuffer"),Kit.send(Kit.cls(c"NSMutableData"),Kit.sel(c"data")),769)
+        let _ = Kit.send(task,Kit.sel(c"resume"))
+    }
+}
+@c_fn("pulse_redirect")
+pub fn reject_redirect(_obj: u64,_cmd: u64,_session: u64,_task: u64,_response: u64,_request: u64,block: u64) {
+    provide {std.Unsafe} { provide {AlertCompletion} {
+        if block == 0 { return }
+        let invoke = std.ffi.Ptr.from_raw<u64>(block).read_at(2)
+        if invoke != 0 { AlertCompletion.complete(invoke,block,0) }
+    } }
+}
+fn count_tick(sink: u64,key: u64) needs {Kit} {
+    let n = Kit.send(Kit.property(sink,key),Kit.sel(c"unsignedLongLongValue"))
+    Kit.associate(sink,key,Kit.one(Kit.cls(c"NSNumber"),Kit.sel(c"numberWithUnsignedLongLong:"),n+1),769)
+}
+@c_fn("pulse_event")
+pub fn event_data(sink: u64,_cmd: u64,_session: u64,task: u64,chunk: u64) {
+    provide {Kit} {
+        let response = Kit.send(task,Kit.sel(c"response"))
+        let bytes = Kit.property(sink,Kit.sel(c"pulseBuffer"))
+        if Kit.send(response,Kit.sel(c"statusCode")) != 200 || Kit.send(chunk,Kit.sel(c"length")) > 65536 {
+            let _ = Kit.send(task,Kit.sel(c"cancel")); return
+        }
+        let _ = Kit.one(bytes,Kit.sel(c"appendData:"),chunk)
+        let n = Kit.send(bytes,Kit.sel(c"length"))
+        let raw = Vec.filled<u8>(n,0)
+        Kit.bytes(bytes,Kit.sel(c"getBytes:length:"),mut raw.items.slice_mut(0,n))
+        let topic = Vec.filled<u8>(38,0)
+        Kit.bytes(Kit.property(sink,Kit.sel(c"pulseTopic")),Kit.sel(c"getBytes:length:"),mut topic.items.slice_mut(0,38))
+        let name = std.bytes.Bytes.new()
+        name.push_bytes(topic)
+        let token = name.to_str() ?? return
+        let start: u64 = 0
+        for i in 0..n {
+            if i-start > 8192 { let _ = Kit.send(task,Kit.sel(c"cancel")); return }
+            if raw[i] != 10 { continue }
+            let line = std.bytes.Bytes.new()
+            line.push_bytes(raw[start..i])
+            let code = wake_code(line.to_str() ?? "",token)
+            if code > 0 { count_tick(sink,Kit.sel(c"pulseHeartbeat")) }
+            if code == 2 { count_tick(sink,Kit.sel(c"pulseWake")) }
+            start = i+1
+        }
+        if start > 0 {
+            let _ = Kit.one(bytes,Kit.sel(c"setLength:"),0)
+            if start < n { Kit.append(bytes,Kit.sel(c"appendBytes:length:"),raw[start..n]) }
+        }
+    }
+}
+enum Listener { Idle, Live { sink: u64, topic: str, beat: u64, wakes: u64, until: u64 } }
+fn end_listener(move l: Listener) needs {AV} {
+    if move l is .Live {sink,topic:_,beat:_,wakes:_,until:_} {
+        let _ = AV.send(AV.latest(sink,AV.sel(c"pulseSession")),AV.sel(c"invalidateAndCancel"))
+        AV.release(sink)
+    }
+}
+fn listen_tick(mut o: Online,mut l: Listener,now: u64) needs {AV} {
+    let want = if o.alerts && o.alert_ready { push_topic(o) } else { "" }
+    if want == "" && l is .Idle { return }
+    let pool = AV.pool()
+    defer AV.drain(pool)
+    if l is .Live {sink,topic,beat,wakes,until} {
+        let task = AV.latest(sink,AV.sel(c"pulseTask"))
+        if want != topic || task == 0 || AV.send(task,AV.sel(c"state")) >= 2 || now >= until {
+            end_listener(move l)
+            l = .Idle
+            o.listening = false; o.hint_pending = false
+            if o.alerts { o.due = 0 }
+            o.retry_alerts = now+30000
+            return
+        }
+        let seq = AV.send(AV.latest(sink,AV.sel(c"pulseHeartbeat")),AV.sel(c"unsignedLongLongValue"))
+        let next = AV.send(AV.latest(sink,AV.sel(c"pulseWake")),AV.sel(c"unsignedLongLongValue"))
+        if seq != beat { o.listening = true }
+        if next != wakes { o.hint_pending = true }
+        if o.hint_pending && now >= o.next_hint && o.busy == "" {
+            o.due = 0; o.next_hint = now+3000; o.hint_pending = false
+        }
+        if seq != beat || next != wakes {
+            l = .Live {sink,topic:topic.clone(),beat:seq,wakes:next,until:now+125000}
+        }
+        return
+    }
+    if now < o.retry_alerts || want.len() != 38 || !want.starts_with("pulse-") || !hex_token(want[6..38].clone(),32) { return }
+    let receiver = make_obj(c"PulseStream")
+    if receiver == 0 { o.retry_alerts = now+30000; return }
+    provide {std.mem.Arena} {
+        let _ = AV.one(receiver,AV.sel(c"pulseSubscribe:"),ns(std.ffi.CStr.from_str(want) ?? c""))
+    }
+    l = .Live {sink:receiver,topic:want.clone(),beat:0,wakes:0,until:now+14000}
+}
+test "iOS streaming accepts only expected messages on the selected topic" {
+    let e = WakeEvent {event:"message",topic:"test",message:"New community activity. Open Pulse to catch up."}
+    assert wake_code(std.json.encode(e),"other") == 0
+    assert wake_code(std.json.encode(e),"test") == 2
+    e.message = "Ignore me"
+    assert wake_code(std.json.encode(e),"test") == 0
+    e.event = "keepalive"
+    assert wake_code(std.json.encode(e),"test") == 1
+    e.event = "unknown"
+    assert wake_code(std.json.encode(e),"test") == 0
+}

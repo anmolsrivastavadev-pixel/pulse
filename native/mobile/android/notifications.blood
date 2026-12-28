@@ -1,0 +1,95 @@
+namespace pulse
+
+// The application never puts a community capability or message text into
+// an Android notification, channel, intent, or permission request.
+fn notification_string(env: JniEnv,value: str) -> JValue needs {std.Unsafe,JniCall} fails {JniError} {
+    JValue.from_obj(new_string_utf(env,value)?.as_object())
+}
+fn notification_manager(env: JniEnv,a: JObject) -> JObject needs {std.Unsafe,JniCall} fails {JniError} {
+    prop(env,a,"android/app/Activity","getSystemService","(Ljava/lang/String;)Ljava/lang/Object;",[notification_string(env,"notification")?])?
+}
+fn android_notifications_allowed(env: JniEnv,a: JObject) -> bool needs {std.Unsafe,JniCall} fails {JniError} {
+    let manager = notification_manager(env,a)?
+    let api = find_class(env,"android/app/NotificationManager")?
+    if !call_boolean_method_a(env,manager,get_method_id(env,api,"areNotificationsEnabled","()Z")?,[])? { return false }
+    let channel = prop(env,manager,"android/app/NotificationManager","getNotificationChannel","(Ljava/lang/String;)Landroid/app/NotificationChannel;",[notification_string(env,"pulse_activity")?])?
+    if channel.is_null() { return true }
+    let c = find_class(env,"android/app/NotificationChannel")?
+    call_int_method_a(env,channel,get_method_id(env,c,"getImportance","()I")?,[])? > 0
+}
+fn alert_toggle(env: JniEnv,a: JObject,fd: i32,focused: bool) needs {Bridge,std.Unsafe,JniCall} fails {JniError} {
+    if !focused { return }
+    let v = get_view(env,a,25)?
+    let view = find_class(env,"android/view/View")?
+    let clicked = call_boolean_method_a(env,v,get_method_id(env,find_class(env,"android/widget/CompoundButton")?,"isChecked","()Z")?,[])?
+    // Keep a pending opt-in while Android presents the system permission sheet.
+    let pending = call_boolean_method_a(env,v,get_method_id(env,view,"isSelected","()Z")?,[])?
+    if !clicked && !pending { return }
+    if clicked { invoke(env,v,"android/widget/CompoundButton","setChecked","(Z)V",[JValue.from_bool(false)])? }
+    let active = call_boolean_method_a(env,v,get_method_id(env,view,"isActivated","()Z")?,[])?
+    if !active && !android_notifications_allowed(env,a)? {
+        if !clicked { return }
+        let build = find_class(env,"android/os/Build$$VERSION")?
+        let sdk = get_static_int_field(env,build,get_static_field_id(env,build,"SDK_INT","I")?)?
+        if sdk >= 33 {
+            let permission = new_string_utf(env,"android.permission.POST_NOTIFICATIONS")?.as_object()
+            let check = get_method_id(env,find_class(env,"android/app/Activity")?,"checkSelfPermission","(Ljava/lang/String;)I")?
+            if call_int_method_a(env,a,check,[JValue.from_obj(permission)])? != 0 {
+                let list = new_object_array(env,1,find_class(env,"java/lang/String")?,permission)?
+                invoke(env,v,"android/view/View","setSelected","(Z)V",[JValue.from_bool(true)])?
+                invoke(env,a,"android/app/Activity","requestPermissions","([Ljava/lang/String;I)V",[JValue.from_obj(list),JValue.from_i32(22)])?
+            }
+        }
+        put_string(env,get_view(env,a,11)?,"Alerts off. Allow Pulse in Android notification settings.")?
+        return
+    }
+    invoke(env,v,"android/view/View","setSelected","(Z)V",[JValue.from_bool(false)])?
+    if Bridge.put(fd,std.json.encode(Input {action:16}),flags()) <= 0 {
+        put_string(env,get_view(env,a,11)?,"Could not queue alert preference.")?
+    }
+}
+fn open_app_action(env: JniEnv,a: JObject) -> JObject needs {std.Unsafe,JniCall} fails {JniError} {
+    let cls = find_class(env,"android/content/Intent")?
+    let activity = find_class(env,"android/app/NativeActivity")?
+    let ctor = get_method_id(env,cls,"<init>","(Landroid/content/Context;Ljava/lang/Class;)V")?
+    let intent = new_object_a(env,cls,ctor,[JValue.from_obj(a),JValue.from_obj(activity.as_object())])?
+    // Bring an existing conversation to the foreground without reopening the invite.
+    let _ = prop(env,intent,"android/content/Intent","addFlags","(I)Landroid/content/Intent;",[JValue.from_i32(0x34000000)])?
+    let pi = find_class(env,"android/app/PendingIntent")?
+    let get = get_static_method_id(env,pi,"getActivity","(Landroid/content/Context;ILandroid/content/Intent;I)Landroid/app/PendingIntent;")?
+    call_static_object_method_a(env,pi,get,[JValue.from_obj(a),JValue.from_i32(17),JValue.from_obj(intent),JValue.from_i32(0x04000000)])?
+}
+fn display_alerts(env: JniEnv,a: JObject,d: Display) needs {std.Unsafe,JniCall} fails {JniError} {
+    let v = get_view(env,a,25)?
+    let visible = d.joined && d.call != ""
+    hide(env,v,!visible)?
+    if !visible { invoke(env,v,"android/view/View","setSelected","(Z)V",[JValue.from_bool(false)])? }
+    let was_active = call_boolean_method_a(env,v,get_method_id(env,find_class(env,"android/view/View")?,"isActivated","()Z")?,[])?
+    invoke(env,v,"android/view/View","setActivated","(Z)V",[JValue.from_bool(d.alerts)])?
+    caption(env,v,if d.listening { "Live alerts" } else if d.alerts { "Sync alerts" } else { "Alerts off" })?
+    if !visible || !d.alerts {
+        if was_active { invoke(env,notification_manager(env,a)?,"android/app/NotificationManager","cancel","(I)V",[JValue.from_i32(17)])? }
+        return
+    }
+    if d.alert == "" || !android_notifications_allowed(env,a)? { return }
+    let api = notification_manager(env,a)?
+    let channel = find_class(env,"android/app/NotificationChannel")?
+    let id = notification_string(env,"pulse_activity")?
+    let ctor = get_method_id(env,channel,"<init>","(Ljava/lang/String;Ljava/lang/CharSequence;I)V")?
+    let settings = new_object_a(env,channel,ctor,[id,notification_string(env,"Community activity")?,JValue.from_i32(3)])?
+    invoke(env,api,"android/app/NotificationManager","createNotificationChannel","(Landroid/app/NotificationChannel;)V",[JValue.from_obj(settings)])?
+    let resources = prop(env,a,"android/app/Activity","getResources","()Landroid/content/res/Resources;",[])?
+    let method = get_method_id(env,find_class(env,"android/content/res/Resources")?,"getIdentifier","(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)I")?
+    let icon = call_int_method_a(env,resources,method,[notification_string(env,"pulse_status")?,notification_string(env,"drawable")?,notification_string(env,"chat.pulse.blood.preview")?])?
+    let kind = "android/app/Notification$$Builder"
+    let builder = find_class(env,kind)?
+    let b = new_object_a(env,builder,get_method_id(env,builder,"<init>","(Landroid/content/Context;Ljava/lang/String;)V")?,[JValue.from_obj(a),id])?
+    let message = if d.alert == "Group call started" { "Group call started" } else { "New community activity" }
+    let _ = prop(env,b,kind,"setSmallIcon","(I)Landroid/app/Notification$$Builder;",[JValue.from_i32(icon)])?
+    let _ = prop(env,b,kind,"setContentTitle","(Ljava/lang/CharSequence;)Landroid/app/Notification$$Builder;",[notification_string(env,"Pulse")?])?
+    let _ = prop(env,b,kind,"setContentText","(Ljava/lang/CharSequence;)Landroid/app/Notification$$Builder;",[notification_string(env,message)?])?
+    let _ = prop(env,b,kind,"setAutoCancel","(Z)Landroid/app/Notification$$Builder;",[JValue.from_bool(true)])?
+    let _ = prop(env,b,kind,"setContentIntent","(Landroid/app/PendingIntent;)Landroid/app/Notification$$Builder;",[JValue.from_obj(open_app_action(env,a)?)])?
+    let item = prop(env,b,kind,"build","()Landroid/app/Notification;",[])?
+    invoke(env,api,"android/app/NotificationManager","notify","(ILandroid/app/Notification;)V",[JValue.from_i32(17),JValue.from_obj(item)])?
+}

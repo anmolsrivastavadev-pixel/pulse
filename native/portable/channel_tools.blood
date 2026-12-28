@@ -1,0 +1,115 @@
+namespace pulse
+
+fn channel_help() -> str {
+    std.text.join([
+        "Use the six letters or digits after # on a message in place of ID.",
+        "/find words    /pins    /mentions    /thread ID",
+        "/reply ID text    /edit ID text    /delete ID",
+        "/like ID    /heart ID    /fire ID    /pin ID",
+        "/block ID hides this author until you leave. /unblock restores everyone.",
+        "Staff can use /channel name and /lock to toggle the current channel lock.",
+        "Owners can use /rename name and /mute ID to toggle an author's mute.",
+        "Use // at the start to send a literal slash.",
+        "/back returns to chat."
+    ],"\r\n\r\n")
+}
+fn command_parts(input: str) -> (str,str) {
+    let i = input.find(" ") ?? return (input.clone(),"")
+    (input[0..i].clone(),input[i+1..input.len()].clone().trim())
+}
+fn matches_view(o: Online,p: ClubPost) -> bool {
+    let e = p.event
+    if p.hidden || e.channel != o.channel || o.club.blocked.contains(e.author) { return false }
+    if o.filter == "" { return true }
+    if o.filter == "/pins" { return p.pin }
+    if o.filter == "/mentions" { return lower(e.text).contains("@${lower(o.name)}") }
+    let (view,arg) = command_parts(o.filter)
+    if view == "/thread" { return e.id == arg || e.target == arg }
+    if view == "/find" { return lower(e.text).contains(lower(arg)) || lower(e.name).contains(lower(arg)) }
+    false
+}
+fn target_post(o: Online,token: str) -> Option<ClubPost> {
+    let key = if token.starts_with("#") { token[1..token.len()].clone() } else { token.clone() }
+    if key.len() < 6 || key.len() > 32 || !std.enc.is_lower_hex(key) { return .None }
+    let result: Option<ClubPost> = .None
+    for p in o.club.board.posts {
+        if p.event.channel != o.channel || !p.event.id.starts_with(key) { continue }
+        if result is .Some(_) || p.hidden || o.club.blocked.contains(p.event.author) { return .None }
+        result = .Some(p.clone())
+    }
+    move result
+}
+fn post_action(mut c: Client,op: str,id: str,body: str) -> bool needs {std.sys.Clock,std.sys.Fs,std.sys.Random,std.sys.Env} {
+    let s = State {path:"${remote_path(c.remote)}.pending"}
+    std.mem.swap(mut s.online,mut c.remote)
+    let sent = publish_club(mut s,op,id,body)
+    std.mem.swap(mut s.online,mut c.remote)
+    if !sent { c.note = s.note.clone(); return false }
+    c.note = "Sending…"
+    remote_feed(mut c)
+    true
+}
+fn channel_command(mut c: Client,input: str) -> bool needs {std.sys.Clock,std.sys.Fs,std.sys.Random,std.sys.Env} {
+    let (cmd,arg) = command_parts(input)
+    if input.starts_with("//") {
+        return post_action(mut c,"post","",input[1..input.len()].clone())
+    }
+    if ((cmd == "/help" || cmd == "/pins" || cmd == "/mentions" || cmd == "/back") && arg == "") ||
+        (cmd == "/find" && valid(arg,120)) {
+        c.remote.filter = if cmd == "/back" { "" } else { input.clone() }
+        remote_feed(mut c); c.note = ""; return true
+    }
+    if cmd == "/unblock" && arg == "" {
+        c.remote.club.blocked.clear(); remote_feed(mut c); c.note = "Blocks cleared."; return true
+    }
+    if cmd == "/channel" && channel_name(arg) { return post_action(mut c,"channel","",arg) }
+    if cmd == "/rename" && valid(arg,28) { return post_action(mut c,"rename","",arg) }
+    if cmd == "/lock" && arg == "" { return post_action(mut c,"lock","","") }
+    let (ref,text) = command_parts(arg)
+    let .Some(post) = target_post(c.remote,ref) else {
+        c.note = "Unknown command or message ID. Try /help."; return false
+    }
+    let e = post.event
+    if cmd == "/reply" && text != "" {
+        return post_action(mut c,"post",if e.target == "" { e.id } else { e.target },text)
+    }
+    if cmd == "/edit" && text != "" { return post_action(mut c,"edit",e.id,text) }
+    if text == "" {
+        if cmd == "/thread" {
+            let root = if e.target == "" { e.id.clone() } else { e.target.clone() }
+            c.remote.filter = "/thread $root"; remote_feed(mut c); c.note = ""; return true
+        }
+        if cmd == "/block" && e.author != c.remote.club.me {
+            c.remote.club.blocked.push(e.author.clone())
+            remote_feed(mut c); c.note = "Blocked until you leave."; return true
+        }
+        if cmd == "/mute" { return post_action(mut c,"mute",e.author,"") }
+        if cmd == "/delete" { return post_action(mut c,"remove",e.id,"") }
+        for action in ["like","heart","fire","pin"] {
+            if cmd == "/$action" { return post_action(mut c,action,e.id,"") }
+        }
+    }
+    c.note = "Check the command with /help."
+    false
+}
+
+test "portable commands filter, block and resolve IDs without exposing a command as a chat post" {
+    provide {std.sys.Host} {
+        let c = Client {addr:LOCAL,ca:""}
+        c.remote.name = "Nova"
+        let e = ClubEvent {id:"a0bcde00000000000000000000000000",name:"Reed",author:"other",time:1,op:"post",text:"Hi @Nova"}
+        c.remote.club.owner = "example"
+        c.remote.club.board.posts.push(ClubPost {event:e.clone()})
+        assert channel_command(mut c,"/mentions") && c.log.contains("Hi @Nova")
+        assert channel_command(mut c,"/find zero") && !c.log.contains("Hi @Nova")
+        assert channel_command(mut c,"/thread #a0bcde") && c.log.contains("Hi @Nova")
+        assert channel_command(mut c,"/back") && channel_command(mut c,"/block a0bcde")
+        assert !c.log.contains("Hi @Nova")
+        assert channel_command(mut c,"/unblock") && c.log.contains("Hi @Nova")
+        assert !channel_command(mut c,"/typo a0bcde")
+        assert !channel_command(mut c,"/reply a0bcde test")
+        c.remote.club.board.posts.push(ClubPost {event:e.clone()})
+        assert target_post(c.remote,"a0bcde") is .None
+        assert c.remote.pending.is_empty()
+    }
+}

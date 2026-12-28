@@ -1,6 +1,16 @@
-# Pulse Blood 0.16.0 · Release checks
+# Pulse Blood 0.17.0 · Release checks
 
-## Native group calling and community notifications
+## Native alerts and portable community tools
+
+- The Mac build passed 63 tests with separate local HTTP and TLS hosts, the live community archive, a disposable push topic, local group ICE and synthetic media. The installed app passed ad hoc signature verification and launched with an isolated profile. Six cloud tests passed.
+- An isolated live test opened the built-in WebSocket listener on a new topic. A signed post sent through the production archive triggered the listener. The receiving test client refreshed, verified and decrypted the post, produced one generic notification and suppressed it on replay. The test used no existing friends or conversations.
+- The Windows and Linux staging packages each passed 12 tests on the build Mac. Shared tests cover search, filtering, ambiguous IDs, blocking, permission checks, opt-in state and fixed notification text.
+- On an Android 15 emulator a disposable room received a new signed post. A QA build with the invite prefilled displayed the Android system permission prompt, toggled alerts and showed a generic system notification after foreground refresh. Tapping the notification returned to chat and `/help` opened the command list. Background sync reported offline during the test. The separate release APK launched and passed signature and alignment checks.
+- The iOS staging package passed ten host tests and the updated simulator app launched. Hardware signing, device permissions, sound, lock screen and suspended delivery still need real-device verification.
+- Native clients can surface notifications while running. An active subscription connects directly to ntfy.sh. Providers can see activity metadata. No APNs or FCM registration is configured for the public service. An operating system can suspend or terminate mobile apps and interrupt live alerts.
+- For a local test, use the [Mac build instructions](../../README.md#get-the-code). To also exercise the real notification service, set PULSE_LIVE_ALERT_TEST=1 when running the tests. This publishes one generic message on a new disposable topic.
+
+## 0.16 group calling and community notifications
 
 - On one Apple silicon Mac, an Android emulator, an iPhone simulator and a non-graphical Mac client joined the same disposable community call through the live service. All three reported three participants. The two phone clients continued after the Mac client left. The simulator test injected an invite and actions in a separate test build. Release builds use the ordinary invite field.
 - Video from the emulated Android front camera appeared in the iOS app. Messages synchronized in both directions. Android kept the connection through a camera permission prompt. Moving Pulse to the background stopped the video and returning left it off. No real microphone or camera was used.
@@ -18,10 +28,10 @@ On a Mac, open Pulse, pick your name and choose **Try a chat**. This works offli
 
 | Area | Working in this build | Still needed |
 | --- | --- | --- |
-| Hosting | Local host, certificate-based remote connections, a private Linux service example, offline backup and restore | Public domain, trusted public certificate, managed hosting, replication and failover |
+| Hosting | Local host, certificate-based remote connections, a private Linux service example, offline backup and restore | Public hosting for the private profile server, replication and failover |
 | Calls | Native community calls and Mac screen sharing, adaptive JPEG streaming and single-path echo cancellation | Physical device calls, speaker and room testing, cross-network reliability and congestion tuning |
 | Security | Browser authenticator codes, email verification queue, optional shared-key encrypted text between two Macs | Live mail server setup, comprehensive account protection, audited encryption and independent review |
-| Mobile | Native mobile chat, group calls, optional ntfy subscriptions and test packages | Physical devices, signed Apple provisioning, built-in push and store releases |
+| Mobile | Native mobile chat, group calls, notification controls, live subscriptions and test packages | Physical devices, signed Apple provisioning, reliable closed-app push and store releases |
 | Desktop | Mac app, Win32 and GTK 3 chat and call clients, portable hosts | Cross-platform media and chat testing on Windows and Linux, full client features and distribution signing |
 | Gaming | Opt-in Mac game recognition and floating status window | Live game compatibility checks, exclusive full-screen support, other platforms |
 | Bots | Owner portal, OAuth device authorization, scoped posting and polling for new messages | Additional events, reliable replay across deletions, outbound event delivery, public app review |

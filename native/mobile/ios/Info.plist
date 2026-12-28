@@ -5,8 +5,8 @@
 <key>CFBundleIdentifier</key><string>chat.pulse.blood.preview</string>
 <key>CFBundleIconFiles</key><array><string>PulseIcon.png</string></array>
 <key>CFBundleExecutable</key><string>Pulse</string>
-<key>CFBundleVersion</key><string>16</string>
-<key>CFBundleShortVersionString</key><string>0.16.0</string>
+<key>CFBundleVersion</key><string>17</string>
+<key>CFBundleShortVersionString</key><string>0.17.0</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>NSCameraUsageDescription</key><string>Share your front camera in a group call when you choose Camera.</string>
 <key>NSMicrophoneUsageDescription</key><string>Transmit voice when you enable your microphone in a group call.</string>

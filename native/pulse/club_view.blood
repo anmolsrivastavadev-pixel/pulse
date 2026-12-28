@@ -51,7 +51,7 @@ fn club_side(s: State,mut v: ui.View<Msg>) {
         }
         txt(mut v,"${cut(o.name,15)}  ·  ${cut(c.me,8)}",13.0,INK,true)
         v.row("foot",ui.Box.row(6.0)) {mut v =>
-            btn(mut v,"alert",if s.prefs.alerts { "Alerts on" } else { "Alerts off" },act("alerts"))
+            btn(mut v,"alert",if o.listening && s.prefs.alerts { "Live alerts" } else if s.prefs.alerts { "Alerts on" } else { "Alerts off" },act("alerts"))
             btn(mut v,"leave","Leave",act("close"))
         }
     }

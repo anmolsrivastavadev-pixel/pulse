@@ -253,7 +253,7 @@ fn update(mut s: State,move msg: Msg,mut c: ui.Cmds<Msg>) needs {ui.desktop.Cred
     }
     if !s.timer && s.data.me != 0 { c.after(std.time.millis(if s.offline { 3500 } else { 130 }),.Tick); s.timer = true }
 }
-fn window(root: str,addr: str) -> u8 needs {Ice,std.sys.Threads,std.sys.Env,ui.desktop.CredentialHost,AV,AQ,std.Unsafe,std.sys.Process,ui.WindowHost,ui.desktop.Host,std.sys.Net,std.sys.Clock,std.sys.Fs,std.sys.Random} {
+fn window(root: str,addr: str) -> u8 needs {Ice,std.sys.Threads,std.sys.Poll,std.sys.Dns,std.sys.TlsRoots,std.sys.Env,ui.desktop.CredentialHost,AV,AQ,std.Unsafe,std.sys.Process,ui.WindowHost,ui.desktop.Host,std.sys.Net,std.sys.Clock,std.sys.Fs,std.sys.Random} {
     let path = "$root/profiles.json"
     let raw = std.sys.Fs.read_text(path) ?? ""
     let cfg = std.json.decode<Prefs>(raw) ?? Prefs {}
@@ -265,9 +265,12 @@ fn window(root: str,addr: str) -> u8 needs {Ice,std.sys.Threads,std.sys.Env,ui.d
     defer release_direct(mut direct)
     let proc = Devices {}
     defer shutdown(move proc)
+    let listener: Listener = .Idle
+    defer end_listener(move listener)
     let job: Job = .Idle
     defer finish_job(move job)
     ui.app.run("Pulse",1180.0,760.0,move state,draw,{mut s,move m,mut c => {
+        listen_tick(mut s.online,mut listener,millis_now())
         if s.page == "online" { call_event(mut s,mut group,mut direct,m); room_event(mut s,mut job,move m,mut c) }
         else { device_event(mut s,mut proc,move m,mut c) }
     }})

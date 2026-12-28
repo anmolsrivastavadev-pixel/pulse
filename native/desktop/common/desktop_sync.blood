@@ -9,14 +9,25 @@ fn remote_step(mut c: Client,mut job: Job,event: u64,secret: str,input: str) -> 
     }
     if event == 1 {
         if !remote_open(mut c,secret,input.trim()) { return false }
+        if c.remote.club.owner != "" {
+            c.remote.alerts = (std.sys.Fs.read_text("${remote_path(c.remote)}.alerts") ?? "") == "on"
+        }
         remote_feed(mut c); clear = true
     }
     if event == 2 || event == 3 {
+        c.remote.filter = ""
         c.remote.due = 0; c.remote.idle_reads = 0
         let n = c.remote.club.board.channels.len()
         c.pos = if event == 2 { (c.pos+n-1)%n } else { (c.pos+1)%n }
         c.remote.channel = c.remote.club.board.channels[c.pos].clone()
         remote_feed(mut c)
+    }
+    if event == 4 && c.remote.club.owner != "" && input.trim().starts_with("/") && !desktop_command(input) && input.trim() != "/ntfy" && input.trim() != "/sync" {
+        return channel_command(mut c,input.trim())
+    }
+    if event == 4 && desktop_command(input) {
+        toggle_desktop_alerts(mut c,input.trim() == "/alerts")
+        return true
     }
     if event == 4 && input.trim() == "/ntfy" {
         let topic = push_topic(c.remote)

@@ -1,6 +1,6 @@
 Package {
     name: "pulsecloud"
-    version: "0.16.0"
+    version: "0.17.0"
     entry: "pulsecloud.main"
     toolchain: "0.0.25"
     grants: [

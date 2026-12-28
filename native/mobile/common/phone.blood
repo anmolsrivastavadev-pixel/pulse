@@ -27,6 +27,7 @@ fn save(path: str,data: str) -> bool needs {std.sys.Fs} {
 struct Input { action: u64 = 0, invite: str = "", body: str = "" }
 @derive(std.Json)
 struct Display {
+    alert: str = "", alerts: bool = false, listening: bool = false
     call: str = "", joined_call: bool = false, mic: bool = false, camera: bool = false
     status: str = "", photo: str = "", who: str = "", topic: str = ""
     title: str, note: str, log: str, joined: bool, clear: bool, sent: str = "", link: str = "" }
@@ -81,12 +82,14 @@ fn stop_phone(fd: i32) needs {Bridge} {
 service PhoneNetwork {
     fn post(secret: str,payload: str,permit: str) -> str
 }
-fn run_phone(arg: u64) -> u64 needs {Bridge,std.sys.Fs,std.sys.Env,std.sys.Clock,std.sys.Random,PhoneNetwork,Ice,AV,AQ,std.Unsafe} {
+fn run_phone(arg: u64) -> u64 needs {Bridge,std.sys.Fs,std.sys.Env,std.sys.Clock,std.sys.Random,PhoneNetwork,Ice,AV,AQ,std.Unsafe,std.sys.Threads,std.sys.Net,std.sys.Poll,std.sys.TlsRoots,std.sys.Dns} {
     if arg >= 4294967296 { return phone_request((arg-4294967296).to_i32()) }
     let fd = arg.to_i32()
     defer { let _ = Bridge.close(fd) }
     let c = Client {log:"Use a community code or Pulse Web link from a friend. Keep it private. Anyone with the invite can read the room’s history."}
     let previous = ""
+    let listener: Listener = .Idle
+    defer end_listener(move listener)
     let q = Conference {}
     defer release_group(mut q.g)
     let d = Download {}
@@ -104,6 +107,16 @@ fn run_phone(arg: u64) -> u64 needs {Bridge,std.sys.Fs,std.sys.Env,std.sys.Clock
             pause_sharing(mut q.state,mut q.g)
             if now > last_active+15000 { step_call(mut c,mut q,7) }
         }
+        if msg.action == 16 && c.remote.club.owner != "" {
+            let on = !c.remote.alerts
+            if save("${remote_path(c.remote)}.alerts",if on { "on" } else { "off" }) {
+                c.remote.retry_alerts = 0
+                c.remote.alerts = on
+                c.remote.alert = ""
+                c.remote.due = 0
+                c.note = if on { "Alerts on while Pulse is running." } else { "Alerts off." }
+            } else { c.note = "Could not save alert settings." }
+        }
         if msg.action == 14 && push_topic(c.remote) == "" { c.note = "The owner can enable ntfy on Mac." }
         if msg.action == 15 { video_stop(mut q.g.video); q.state.call.camera = false; c.note = "Could not start the front camera." }
         let event = if (msg.action == 7 || msg.action == 8 || msg.action == 10) && now > last_active+2000 { 0 } else { msg.action }
@@ -114,19 +127,21 @@ fn run_phone(arg: u64) -> u64 needs {Bridge,std.sys.Fs,std.sys.Env,std.sys.Clock
             if event == 5 { c.remote.due = 0; c.remote.idle_reads = 0 }
             clear = phone_action(mut c,msg)
         }
+        c.remote.busy = if d.fd >= 0 { "sync" } else { "" }
+        listen_tick(mut c.remote,mut listener,now)
         if c.remote.secret != "" { phone_sync(mut c,mut d) }
-        if now >= refresh || (event != 0 && event < 11) || event == 14 || event == 13 {
+        if now >= refresh || (event != 0 && event < 11) || event == 14 || event == 13 || event == 16 || c.remote.alert != "" {
             refresh = now+175
             let link = if event == 6 && c.remote.secret != "" { call_invite(c.remote) } else { "" }
             let (photo,who) = current_picture(q,now)
-            let state = Display {title:c.title.clone(),note:c.note.clone(),log:cut(c.log,9500),joined:c.remote.secret != "",clear,
+            let state = Display {alert:c.remote.alert.clone(),alerts:c.remote.alerts,listening:c.remote.listening,title:c.title.clone(),note:c.note.clone(),log:cut(c.log,9500),joined:c.remote.secret != "",clear,
                 sent:if clear { msg.body.clone() } else { "" },link:move link,call:if c.remote.club.owner == "" { "" } else { call_label(q) },
                 joined_call:q.g.room != "",mic:q.state.call.mic,camera:q.state.call.camera,status:conference_status(q),
                 photo:move photo,who:move who,topic:if event == 14 { push_topic(c.remote) } else { "" }}
             let next = std.json.encode(state)
             if next.len() > 62000 { state.photo = ""; state.log = cut(state.log,3000); next = std.json.encode(state) }
-            if next != previous || (event != 0 && event < 11) {
-                if Bridge.put(fd,next,flags()) > 0 { previous = move next }
+            if next != previous || (event != 0 && event < 11) || c.remote.alert != "" {
+                if Bridge.put(fd,next,flags()) > 0 { previous = move next; c.remote.alert = "" }
             }
         }
         std.sys.Clock.sleep(std.time.millis(if q.g.room != "" || d.fd >= 0 { 23 } else { 95 }))

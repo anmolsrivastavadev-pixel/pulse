@@ -1,0 +1,68 @@
+namespace pulse
+
+test "device alerts ignore initial history, duplicate pages, hidden and own posts" {
+    let owner = digest("host")
+    let guest = digest("guest")
+    let secret = digest("storage")
+    let o = Online {secret:secret.clone(),alerts:true,club:Club {owner:device_id(owner),me:device_id(guest)}}
+    let welcome = signed_sample(secret,o.club.owner,owner,club_sample(owner,"post","hello"),"1")
+    let incoming = signed_sample(secret,o.club.owner,owner,club_sample(owner,"post","private text"),"2")
+    let own = signed_sample(secret,o.club.owner,guest,club_sample(guest,"post","local"),"3")
+    assert club_page(mut o,std.json.encode(HistoryPage {rows:[welcome.clone()]}))
+    assert o.alert_ready && o.alert == ""
+    let fresh = std.json.encode(HistoryPage {rows:[own.clone(),incoming.clone(),welcome.clone()]})
+    assert club_page(mut o,fresh) && o.alert == "New community activity"
+    o.alert = ""
+    assert club_page(mut o,fresh) && o.alert == ""
+    assert alert_text(o,2) == ""
+    o.club.blocked.push(o.club.owner.clone())
+    assert alert_text(o,1) == ""
+    o.club.blocked.clear()
+    o.club.board.posts[1].hidden = true
+    assert alert_text(o,1) == ""
+    o.club.acts.push(club_sample(owner,"meet",""))
+    assert alert_text(o,1) == "Group call started"
+    o.club.board.muted.push(o.club.owner.clone())
+    assert alert_text(o,1) == ""
+}
+test "foreign topics, arbitrary text and keepalives cannot trigger the push listener" {
+    let topic = "pulse-test"
+    let wake = WakeEvent {event:"message",topic:topic.clone(),message:"New community activity. Open Pulse to catch up."}
+    assert wake_event(std.json.encode(wake),topic)
+    assert !wake_event(std.json.encode(wake),"other") && !wake_event("{}",topic)
+    wake.event = "open"
+    assert !wake_event(std.json.encode(wake),topic)
+    wake.event = "message"; wake.message = "unexpected"
+    assert !wake_event(std.json.encode(wake),topic)
+}
+test "optional live push reaches an isolated native subscription" {
+    provide {std.sys.Host,std.sys.Threads.Live,http.DnsLookup,http.ClientFetch(http.ClientFetchConfig.default())} {
+        if (std.sys.Env.var("PULSE_LIVE_ALERT_TEST") ?? "") != "1" { return }
+        let secret = std.enc.hex_str(std.sys.Random.bytes(32) ?? [])
+        let o = Online {secret:move secret,alerts:true,alert_ready:true,club:Club {owner:"owner",board:Board {push_enabled:true}}}
+        let topic = push_topic(o)
+        assert topic.len() == 38
+        let l: Listener = .Idle
+        defer end_listener(move l)
+        for _i in 0..80u64 {
+            listen_tick(mut o,mut l,millis_now())
+            if o.listening { break }
+            pause(100)
+        }
+        assert o.listening
+        pause(1200)
+        let payload = WakeEvent {event:"message",topic:topic.clone(),message:"New community activity. Open Pulse to catch up."}
+        let req = http.ClientRequest.post("https://ntfy.sh/").with_json_body(std.json.encode(payload))
+        let reply = http.Client.execute(req)?
+        assert reply.status == 200
+        for _i in 0..100u64 {
+            listen_tick(mut o,mut l,millis_now())
+            if o.next_hint != 0 { break }
+            pause(100)
+        }
+        assert o.next_hint != 0 && o.alert == ""
+        o.alerts = false
+        listen_tick(mut o,mut l,millis_now())
+        assert !o.listening && l is .Idle
+    }
+}

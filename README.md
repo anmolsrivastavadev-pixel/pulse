@@ -1,8 +1,8 @@
 # Pulse Blood
 
-**100% Blood application source** · [MIT license](LICENSE) · **v0.16.0 preview**
+**100% Blood application source** · [MIT license](LICENSE) · **v0.17.0 preview**
 
-[Pulse home](https://pulse-blood-cloud.vercel.app/) · [Download the desktop and mobile previews](https://github.com/anmolsrivastavadev-pixel/pulse/releases/tag/v0.16.0) · [Open Pulse Web](https://anmolsrivastavadev-pixel.github.io/pulse/) · [Test results](native/pulse/RELEASE.md) · [Security](SECURITY.md)
+[Pulse home](https://pulse-blood-cloud.vercel.app/) · [Download the desktop and mobile previews](https://github.com/anmolsrivastavadev-pixel/pulse/releases/tag/v0.17.0) · [Open Pulse Web](https://anmolsrivastavadev-pixel.github.io/pulse/) · [Test results](native/pulse/RELEASE.md) · [Security](SECURITY.md)
 
 Pulse is open-source group chat for friends. Community members on desktop and mobile sync encrypted messages through a [Blood server on Vercel](native/cloud). The creator’s computer can be off. The Mac app also includes an independent private server with richer features. Web rooms remain available for browser calls and existing invite links.
 
@@ -17,7 +17,7 @@ Pulse is open-source group chat for friends. Community members on desktop and mo
 
 ## Make a native group call
 
-1. Use the 0.16 preview on Mac, Windows, Linux, Android or iOS. Open the **same unlocked community channel**. The [Windows and Linux clients](native/desktop) need GStreamer for audio and video.
+1. Use the 0.17 preview on Mac, Windows, Linux, Android or iOS. Open the **same unlocked community channel**. The [Windows and Linux clients](native/desktop) need GStreamer for audio and video.
 2. One person selects **Start group call** or **Group call**. Everyone else refreshes and chooses **Join call** within three minutes. On Windows and Linux send `/sync` for a local refresh. A call can continue after the join window closes.
 3. Check the participants, then enable your mic or camera. On Android tap the control again after granting permission. A new participant pauses sharing. Phone video rotates between active senders. Keep Pulse in the foreground. Hang up before switching channels.
 
@@ -25,15 +25,33 @@ Each participant connects directly to each other participant. This reveals IP ad
 
 ## Get optional push alerts
 
-1. On Mac the community owner selects **Enable ntfy push**. Wait for sync. This is off by default.
-2. Each friend chooses **Copy topic** on Mac, taps **ntfy** on mobile, or sends `/ntfy` on Windows or Linux to display the topic locally.
-3. Subscribe to that exact topic on **ntfy.sh** in the [ntfy app](https://docs.ntfy.sh/subscribe/phone/) or [web app](https://ntfy.sh/app). Allow notifications in ntfy. Never paste a community code or invite into ntfy.
+1. In a signed community, switch on **Alerts** in Pulse and allow notifications in your operating system. On Windows and Linux choose **Enable alerts**. Local alerts during sync work without a separate app.
+2. For live push, the community owner can choose **Enable ntfy push** on Mac. Wait for sync. Members with alerts enabled will connect to ntfy.sh. The service sees an opaque topic, network addresses and activity times. A push prompts Pulse to check signed history. Message text, sender names and invites stay out of the notification.
+3. Keep Pulse connected. The first sync is silent. New posts from others and new group calls can trigger alerts. Turning alerts off stops the built-in listener. If the listener loses its connection, alerts can arrive on the next sync.
 
-Updated clients request a generic alert for posts and new group calls. Open Pulse and refresh to read the conversation. Anyone with the topic can see or send alerts. The provider can see activity times. [Service limits](https://docs.ntfy.sh/publish/#limitations) apply. Unsubscribe in ntfy to stop receiving alerts. Pulse does not register directly with Apple or Google for push. See [privacy details](SECURITY.md).
+Mobile operating systems can suspend or terminate the app. Pulse does not register with APNs or FCM. For a separate background option, use **Copy topic** on Mac, **ntfy** on mobile or `/ntfy` on Windows or Linux. Subscribe to that topic in the [ntfy app](https://docs.ntfy.sh/subscribe/phone/). Only share a topic with trusted friends. Anyone who knows it can read or forge ntfy alerts. Never paste a community invite into ntfy. [Service limits](https://docs.ntfy.sh/publish/#limitations) apply. See [privacy details](SECURITY.md).
+
+## Community tools on phones, Windows and Linux
+
+Send `/help` in a signed community to open the command guide. Use the six-character ID shown after # on a message. The app processes commands locally and signs any resulting changes. Type `//` to start a normal message with a slash. The separate web rooms treat slash commands as ordinary text.
+
+| To do this | Enter |
+| --- | --- |
+| Search the feed or see mentions | `/find game night` or `/mentions` |
+| Read replies or add one | `/thread #a0bcde` or `/reply #a0bcde Friday works` |
+| Edit your post or hide a post you can moderate | `/edit #a0bcde Saturday` or `/delete #a0bcde` |
+| React | `/heart #a0bcde`, `/like #a0bcde` or `/fire #a0bcde` |
+| See pins or toggle a pin as staff | `/pins` or `/pin #a0bcde` |
+| Hide an author for this session or clear local blocks | `/block #a0bcde` or `/unblock` |
+| Manage channels as staff | `/channel music` or `/lock` |
+| Manage the group as owner | `/rename Friday club` or `/mute #a0bcde` |
+| Return to the normal feed | `/back` |
+
+Filters change the view. Use `/reply` to address a thread. Moderation uses the same signed event rules as Mac. A hidden message remains in earlier history.
 
 ## Make a direct Mac call
 
-For a one-to-one call, both friends need the 0.16 Mac app in the same community channel. Open the **…** menu on the other person's post and choose **Call · shares IP**. Ask your friend to refresh the channel if the invitation has not appeared. The invitation expires in 90 seconds. Check the device identifier before accepting. A direct connection shares network addresses with the other participant and uses Google STUN for discovery.
+For a one-to-one call, both friends need the 0.17 Mac app in the same community channel. Open the **…** menu on the other person's post and choose **Call · shares IP**. Ask your friend to refresh the channel if the invitation has not appeared. The invitation expires in 90 seconds. Check the device identifier before accepting. A direct connection shares network addresses with the other participant and uses Google STUN for discovery.
 
 After **Accept**, both participants start with mic and camera off. Select **Turn mic on** or **Turn camera on**. Video appears in a separate window. Hang up before changing channels. If the network blocks direct connections, use **Open call** in the Mac sidebar or **Web call** on mobile. Those controls open the separate browser edition. Native calls have no hosted media relay. See [privacy and limitations](SECURITY.md).
 
@@ -89,7 +107,7 @@ blood build -o Pulse
 ```
 
 - [Mac and server guide](native/pulse/README.md) and [operator guide](native/pulse/OPERATIONS.md)
-- [Windows and Linux clients](native/desktop) and [portable server build](native/host). Both x64 builds passed [startup checks on Windows and Ubuntu](https://github.com/anmolsrivastavadev-pixel/pulse/actions/runs/52410172690). Audio and video devices still need testing.
+- [Windows and Linux clients](native/desktop) and [portable server build](native/host). See the [test report](native/pulse/RELEASE.md) for platform checks and remaining hardware tests.
 - [Android and iOS previews](native/mobile) support native community chat and group calls. **Web call** opens Pulse Web separately.
 - [Web edition source and archive service](https://github.com/anmolsrivastavadev-pixel/pulse/tree/web-compat) live separately on the `web-compat` branch. GitHub Pages publishes that branch to keep old links working. That edition uses JavaScript.
 

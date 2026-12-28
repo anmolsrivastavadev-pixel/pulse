@@ -12,7 +12,9 @@ The operator Mac stores its issuer key as a private file in the Pulse Blood data
 
 ## Optional community alerts
 
-The Mac owner can opt in for the group. Updated clients request one generic notification on a new post or group invitation. The archive sends a derived topic and fixed text to ntfy.sh. The provider and subscribers can learn timing and link events. The provider can also see subscriber network addresses. Anyone with the topic can read or forge alerts. Keep it private, including clipboard history. Never use an alert as proof of a message or caller. Check the signed event in Pulse.
+Built-in alerts require a running Pulse client. While enabled they use fixed text in the operating system notification center. Notifications can appear on the lock screen. Pulse checks the signed archive before displaying an activity alert. The initial history load and repeated events stay quiet. An incoming notification hint never authorizes a call, sends a message or downloads an arbitrary URL.
+
+The Mac owner can opt in to live push for the group. When this is enabled, signed-in native clients with alerts on subscribe to the derived topic at ntfy.sh. Disable alerts locally to avoid this subscription. The Mac preference is shared across communities. The other native clients save a per-community preference. Updated clients request one generic notification on a new post or group invitation. The archive sends a derived topic and fixed text to ntfy.sh. The provider and subscribers can learn timing and link events. The provider can also see subscriber network addresses. Anyone with the topic can read or forge alerts. Keep it private, including clipboard history. Never use an alert as proof of a message or caller. Check the signed event in Pulse.
 
 The owner setting is enforced by cooperating clients. The server cannot inspect encrypted event types. A modified client with a valid permit can set the notification flag. Disabling alerts stops future requests from synced clients. Unsubscribe in ntfy to stop receiving them. No Pulse device tokens are registered with Apple or Google.
 

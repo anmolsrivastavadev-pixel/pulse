@@ -1,13 +1,17 @@
 Package {
     name: "pulse"
-    version: "0.16.0"
+    version: "0.17.0"
     entry: "pulse.main"
     toolchain: "0.0.25"
     ffi: Ffi {
-        symbols: ["@indirect","juice_*","pulse_peer_rx","setsockopt","calloc","free","memcpy","LoadLibraryExW","GetProcAddress","AcquireSRWLockExclusive","ReleaseSRWLockExclusive","CreateWindowExW","SetWindowTextW","GetWindowTextW","PeekMessageW","TranslateMessage","DispatchMessageW","IsWindow","SetFocus","SendMessageW","GetStockObject","GetModuleHandleW"]
-        windows: Link { libs: ["juice","ws2_32","bcrypt","user32","gdi32","kernel32"] }
+        symbols: ["@indirect","juice_*","pulse_peer_rx","setsockopt","calloc","free","memcpy","LoadLibraryExW","GetProcAddress","AcquireSRWLockExclusive","ReleaseSRWLockExclusive","CreateWindowExW","SetWindowTextW","GetWindowTextW","PeekMessageW","TranslateMessage","DispatchMessageW","IsWindow","SetFocus","SendMessageW","GetStockObject","GetModuleHandleW","Shell_NotifyIconW","LoadIconW","ShowWindow","SetForegroundWindow"]
+        windows: Link { libs: ["juice","ws2_32","bcrypt","user32","gdi32","kernel32","shell32"] }
     }
+    grants: [
+        Grant { via: ["http","schedule"], caps: [.Clock] }
+    ]
     deps: [
+        Dep { name: "http", source: .Blood, caps: [.Clock,.Fs,.Net,.Process,.Random,.Scheduler] }
         Dep { name: "image", source: .Blood }
         Dep { name: "tls", source: .Blood, caps: [.Fs] }
         Dep { name: "tls.io", source: .Blood, caps: [.Fs, .Net] }

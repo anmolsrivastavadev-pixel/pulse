@@ -1,6 +1,10 @@
 namespace pulse
 
 priv extern service Native {
+    @indirect priv fn notify_init(ptr: u64,name: u64) -> i32
+    @indirect priv fn notification(ptr: u64,title: u64,body: u64,icon: u64) -> u64
+    @indirect priv fn display_notification(ptr: u64,item: u64,error: u64) -> i32
+    fn urgency(widget: u64,flag: i32) = "gtk_window_set_urgency_hint"
     fn init(argc: u64,argv: u64) -> i32 = "gtk_init_check"
     fn window(kind: i32) -> u64 = "gtk_window_new"
     fn retain(widget: u64) -> u64 = "g_object_ref"
@@ -43,7 +47,7 @@ fn open_window() -> Option<Window> needs {Native} {
     let nav = Native.box(0,8)
     let bottom = Native.box(0,8)
     let scroll = Native.scroll(0,0)
-    let w = Window {call:Native.button(c"Group call"),mic:Native.button(c"Mic on"),cam:Native.button(c"Video on"),conference:Native.label(c""),frame,heading: Native.label(c"Pulse"),feed: Native.label(c""),compose: Native.entry(),password: Native.entry(),login: Native.button(c"Connect"),back: Native.button(c"Previous"),forward: Native.button(c"Next"),send: Native.button(c"Send"),status: Native.label(c"")}
+    let w = Window {delivery:Native.label(c""),alerts:Native.button(c"Enable alerts"),call:Native.button(c"Group call"),mic:Native.button(c"Mic on"),cam:Native.button(c"Video on"),conference:Native.label(c""),frame,heading: Native.label(c"Pulse"),feed: Native.label(c""),compose: Native.entry(),password: Native.entry(),login: Native.button(c"Connect"),back: Native.button(c"Previous"),forward: Native.button(c"Next"),send: Native.button(c"Send"),status: Native.label(c"")}
     Native.mask(w.password,0)
     Native.hint(w.password,c"Invite or profile key")
     Native.hint(w.compose,c"Message or link authenticator code")
@@ -58,6 +62,7 @@ fn open_window() -> Option<Window> needs {Native} {
     Native.pack(layout,w.status,0,1,0); let buttons = Native.box(0,8)
     Native.pack(layout,buttons,0,1,0)
     Native.pack(buttons,w.call,0,1,0); Native.pack(buttons,w.mic,0,1,0); Native.pack(buttons,w.cam,0,1,0)
+    Native.pack(buttons,w.alerts,0,1,0); Native.pack(buttons,w.delivery,0,1,0)
     Native.pack(layout,w.conference,0,1,0)
     Native.show(frame)
     .Some(move w)
@@ -85,6 +90,7 @@ fn show_feed(widget: u64,value: str) needs {Native} { put(widget,value) }
 fn events(w: Window) -> u64 needs {Native} {
     while Native.pending() != 0 { let _ = Native.poll(0) }
     if Native.alive(w.frame) == 0 { return 9 }
+    if Native.pressed(w.alerts) != 0 { Native.reset(w.alerts,0); return 5 }
     if Native.pressed(w.call) != 0 { Native.reset(w.call,0); return 7 }
     if Native.pressed(w.mic) != 0 { Native.reset(w.mic,0); return 8 }
     if Native.pressed(w.cam) != 0 { Native.reset(w.cam,0); return 10 }

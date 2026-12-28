@@ -80,7 +80,10 @@ fn controls(obj: u64,root: u64) needs {Kit} {
     action_button(obj,buttons,7,"Group call")
     action_button(obj,buttons,8,"Mic on")
     action_button(obj,buttons,30,"Camera")
-    action_button(obj,buttons,31,"ntfy")
+    let subscriptions = attach(stack,c"UIStackView",32)
+    let _ = Kit.one(subscriptions,Kit.sel(c"setDistribution:"),1)
+    action_button(obj,subscriptions,16,"Turn alerts on")
+    action_button(obj,subscriptions,31,"Copy ntfy topic")
     let info = attach(stack,c"UILabel",22)
     let _ = Kit.one(info,Kit.sel(c"setFont:"),Kit.scalar(Kit.cls(c"UIFont"),Kit.sel(c"systemFontOfSize:"),13.0))
     let _ = Kit.one(info,Kit.sel(c"setNumberOfLines:"),2)
@@ -105,6 +108,8 @@ pub fn tapped(obj: u64,_cmd: u64,control: u64) {
         let win = Kit.property(obj,obj)
         let tag = Kit.send(control,Kit.sel(c"tag"))
         let action = if tag == 30 { 10 } else if tag == 31 { 14 } else { tag }
+        if action == 16 && Kit.send(control,Kit.sel(c"isSelected")) == 0 { ask_permission(win,control); return }
+        if action == 1 { let _ = Kit.one(widget(win,16),Kit.sel(c"setEnabled:"),1) }
         if action == 8 { audio_session(true) }
         let x = Input {action,invite:read_field(widget(win,12)),body:read_field(widget(win,if action == 1 { 15 } else { 14 }))}
         if Bridge.put(front(obj),std.json.encode(x),flags()) <= 0 { label(widget(win,11),"Could not queue action.") }
@@ -116,6 +121,7 @@ pub fn refresh_phone(obj: u64,_cmd: u64,_timer: u64) {
     provide {Kit,Bridge,std.Unsafe} {
         let app = Kit.send(Kit.cls(c"UIApplication"),Kit.sel(c"sharedApplication"))
         if Kit.send(app,Kit.sel(c"applicationState")) == 0 { let _ = Bridge.put(front(obj),std.json.encode(Input {action:11}),flags()) }
+        permission_result(Kit.property(obj,obj),front(obj))
         let raw = pull(front(obj),64000)
         if raw == "" { return }
         let d = std.json.decode<Display>(raw) ?? return
@@ -129,6 +135,7 @@ pub fn refresh_phone(obj: u64,_cmd: u64,_timer: u64) {
         label(widget(win,10),d.title)
         label(widget(win,11),d.note)
         paint_call(win,d)
+        paint_alerts(win,d)
         let log = widget(win,13)
         label(log,d.log)
         let end = Kit.send(Kit.send(log,Kit.sel(c"text")),Kit.sel(c"length"))

@@ -67,19 +67,26 @@ fn remote_feed(mut c: Client) {
     let rows: Vec<str> = []
     let title = if o.club.owner == "" { "Pulse Online" } else { o.club.board.title.clone() }
     c.title = "$title   /   #${o.channel}"
+    if o.club.owner != "" && o.filter == "/help" { c.log = channel_help(); return }
     for p in o.club.board.posts {
-        if p.hidden || p.event.channel != o.channel { continue }
+        if !matches_view(o,p) { continue }
         let marks = p.hearts.len()+p.likes.len()+p.fires.len()
         let tail = if marks == 0 { "" } else { "   ·   $marks reactions" }
         let tag = if p.pin { "Pinned  " } else if p.event.target != "" { "↳  " } else { "" }
-        rows.push("$tag${p.event.name} · ${cut(p.event.author,8)}    ${cut(p.event.text,400)}$tail")
+        let ref = p.event.id[0..6].clone()
+        let edited = if p.edited { " (edited)" } else { "" }
+        rows.push("$tag${p.event.name} · ${cut(p.event.author,8)}  #$ref$edited    ${cut(p.event.text,400)}$tail")
     }
     for p in o.list {
         if p.channel == o.channel { rows.push("${p.name}    ${cut(p.body,400)}") }
     }
     let start = rows.len()-std.num.min(rows.len(),40u64)
     let lines = rows.slice(start,rows.len())
-    c.log = if lines.is_empty() { "No messages in this channel yet." } else { std.text.join(lines,"\r\n\r\n") }
+    c.log = if lines.is_empty() { if o.filter == "" { "No messages in this channel yet." } else { "No matches." } } else { std.text.join(lines,"\r\n\r\n") }
+    if o.club.owner != "" {
+        let tip = if o.filter == "" { "/help for commands" } else { "${cut(o.filter,32)}    /back to return" }
+        c.log = "${c.log}\r\n\r\n$tip"
+    }
 }
 test "a cloud desktop can show a signed community without a running local host" {
     let c = Client {addr:LOCAL,ca:""}

@@ -4,6 +4,8 @@ The public deployment serves the download page, a lightweight [health response](
 
 ## Optional notifications
 
+The 0.17 native clients can subscribe to ntfy.sh directly when both owner and device alerts are on. They use the event as a signal to sync. Each client checks signatures, decrypts and applies its local rules before displaying generic text. An untrusted hint cannot directly create a device notification. The optional companion app displays public topic messages directly.
+
 After a successful new append with `wake` set, the service attempts one HTTPS request to ntfy.sh with a derived topic and fixed text. A timeout or rate-limit response leaves the storage receipt intact. Previously stored rows in the current head are acknowledged without repeating the request. There is no delivery queue. Older clients omit the flag. Clients check the signed owner preference locally. A permit holder with a custom client can request an alert regardless of that preference. See the [privacy notes](../../SECURITY.md) and [subscription steps](../../README.md#get-optional-push-alerts).
 
 ## Protocol

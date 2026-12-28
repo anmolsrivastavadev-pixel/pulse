@@ -1,0 +1,43 @@
+namespace pulse
+
+// x64 NOTIFYICONDATAW. This is the same window/ID pair for every alert.
+@repr(C)
+struct Tray {
+    size: u32 = 976, hwnd: u64, id: u32 = 1, flags: u32 = 0
+    callback: u32 = 0x8031, icon: u64 = 0
+    tip: [u16;128] = [0;128]
+    state: u32 = 0, mask: u32 = 0
+    info: [u16;256] = [0;256]
+    timeout: u32 = 0
+    title: [u16;64] = [0;64]
+    kind: u32 = 0x81
+    guid: [u32;4] = [0;4]
+    balloon: u64 = 0
+}
+struct DesktopNotifier { active: bool = false }
+fn clear_desktop_notifier(mut n: DesktopNotifier,frame: u64) needs {Native} {
+    if !n.active { return }
+    let data = Tray {hwnd:frame}
+    let _ = Native.tray(2,mut data)
+    n.active = false
+}
+fn send_desktop_alert(mut n: DesktopNotifier,frame: u64,alert: str) -> bool needs {Native} {
+    let data = Tray {hwnd:frame}
+    let title = wide("Pulse")
+    for i in 0..title.len() {
+        data.tip[i] = title[i]
+        data.title[i] = title[i]
+    }
+    let text = wide(alert)
+    if text.len() > 256 { return false }
+    for i in 0..text.len() { data.info[i] = text[i] }
+    data.flags = 0x10
+    if n.active && Native.tray(1,mut data) != 0 { return true }
+    // Explorer may have restarted. Register a new notification area icon.
+    data.icon = Native.system_icon(0,32512)
+    data.flags = 7
+    n.active = data.icon != 0 && Native.tray(0,mut data) != 0
+    if !n.active { return false }
+    data.flags = 0x10
+    Native.tray(1,mut data) != 0
+}
