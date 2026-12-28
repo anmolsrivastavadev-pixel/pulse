@@ -1,0 +1,98 @@
+namespace pulse
+
+fn open_call(mut s: State,copy: bool) needs {ui.desktop.Host,std.sys.Process} {
+    let link = call_invite(s.online)
+    if invite_key(link) == "" { s.note = "Could not create a call link."; return }
+    if copy {
+        s.note = if pipe_job("/","/usr/bin/pbcopy",[],link) { "Web call link copied. Share it privately." } else { "Clipboard unavailable." }
+        return
+    }
+    if (try ui.desktop.open_url(link)) is .Err(_) { s.note = "Could not open the web call." }
+    else { s.note = "Enter a nickname in Pulse Web, then choose Voice or Video." }
+}
+fn publish_club(mut s: State,op: str,target: str,body: str) -> bool needs {std.sys.Random,std.sys.Clock,std.sys.Fs} {
+    if !s.online.club.ready { s.note = "Wait for community history to sync."; return false }
+    let id = std.enc.hex_str(std.sys.Random.bytes(16) ?? [])
+    if id.len() != 32 || body.len() > 3000 { s.note = "Use up to 3000 bytes per message."; return false }
+    let e = ClubEvent {id:move id,author:s.online.club.me.clone(),name:s.online.name.clone(),
+        time:seconds()*1000,op:op.clone(),target:target.clone(),channel:s.online.channel.clone(),text:body.clone()}
+    let next = s.online.club.board.clone()
+    if !apply_event(mut next,s.online.club.owner,e) {
+        s.note = if op == "channel" { "Use a unique name with 1–22 lowercase letters, numbers, - or _." } else { "This action is unavailable. Check the channel and your role." }
+        return false
+    }
+    let .Some(row) = sign_event(s.online.secret,s.online.club.owner,s.online.club.seed,e,std.sys.Random.bytes(12) ?? []) else {
+        s.note = "Could not sign or encrypt this event."; return false
+    }
+    s.online.pending.push(move row)
+    if !cache_outbox(s) {
+        let _ = s.online.pending.pop() ?? return false
+        s.note = "No changes sent. Unable to save the encrypted queue."
+        return false
+    }
+    s.online.club.board = move next
+    s.online.due = 0; s.online.club.selected = ""; s.note = ""
+    true
+}
+fn club_reset(mut s: State) {
+    s.online.club.selected = ""; s.online.club.edit = ""; s.online.club.thread = ""
+    s.online.club.pins = false; s.online.club.mentions = false; s.query = ""; s.note = ""; s.online.limit = 7
+}
+fn club_action(mut s: State,op: str,i: u64) needs {std.sys.Process,std.sys.Fs,std.sys.Random,std.sys.Clock,ui.desktop.Host} {
+    if op == "submit" {
+        let body = s.draft.trim()
+        if body == "" { return }
+        let editing = s.online.club.edit != ""
+        let target = if editing { s.online.club.edit.clone() } else { s.online.club.thread.clone() }
+        if publish_club(mut s,if editing { "edit" } else { "post" },target,body) {
+            s.draft = ""; s.online.club.edit = ""; s.query = ""; s.online.club.pins = false; s.online.club.mentions = false
+        }
+        return
+    }
+    if op == "copy_club" {
+        s.note = if pipe_job("/","/usr/bin/pbcopy",[],club_code(s.online)) { "Invite copied. Anyone with it can read all channels and earlier posts." } else { "Cannot copy invite." }
+        return
+    }
+    if op == "cancel_edit" { s.online.club.edit = ""; s.draft = ""; return }
+    if op == "reload" { s.online.idle_reads = 0; s.online.due = 0; s.note = ""; return }
+    if op == "alerts" { s.prefs.alerts = !s.prefs.alerts; prefs(mut s); return }
+    if op == "more" { s.online.limit += 40; return }
+    if op == "reset_blocks" { s.online.club.blocked.clear(); return }
+    if op == "rename" || op == "channel" {
+        let text = s.second.trim()
+        if publish_club(mut s,op,"",text) { s.second = "" }
+        return
+    }
+    if op == "lock" { let _ = publish_club(mut s,op,"",""); return }
+    if op == "goto" || op == "pins" || op == "mentions" || op == "thread" || op == "back" {
+        if s.draft != "" { s.note = "Send or clear your draft before switching views."; return }
+        let pins = s.online.club.pins
+        let mentions = s.online.club.mentions
+        club_reset(mut s)
+        if op == "goto" && i < s.online.club.board.channels.len() { s.online.channel = s.online.club.board.channels[i].clone() }
+        if op == "pins" { s.online.club.pins = !pins }
+        if op == "mentions" { s.online.club.mentions = !mentions }
+        if op == "thread" && i < s.online.club.board.posts.len() {
+            let p = s.online.club.board.posts[i]
+            s.online.club.thread = if p.event.target == "" { p.event.id.clone() } else { p.event.target.clone() }
+        }
+        return
+    }
+    if i >= s.online.club.board.posts.len() { return }
+    let post = s.online.club.board.posts[i].event.clone()
+    if op == "options" { s.online.club.selected = if s.online.club.selected == post.id { "" } else { post.id.clone() }; return }
+    if op == "edit" && s.draft == "" && post.author == s.online.club.me {
+        s.draft = post.text.clone()
+        s.online.club.edit = post.id.clone(); s.online.club.selected = ""
+        return
+    }
+    if op == "block" {
+        switch_tag(mut s.online.club.blocked,post.author)
+        s.note = "Messages from this device hidden until you leave."
+        return
+    }
+    if op == "mod" || op == "mute" { let _ = publish_club(mut s,op,post.author,""); return }
+    if op == "like" || op == "fire" || op == "heart" || op == "pin" || op == "remove" {
+        let _ = publish_club(mut s,op,post.id,"")
+    }
+}

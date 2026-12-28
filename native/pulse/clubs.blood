@@ -1,0 +1,131 @@
+namespace pulse
+
+// The invite binds a random room key to its founder's Ed25519 public key.
+// All invite holders can decrypt the log. Roles govern the rendered view.
+const CLUB_PREFIX: str = "pulse-club-v1."
+@derive(std.Json)
+struct ClubEvent {
+    id: str, author: str, name: str, time: u64, op: str
+    channel: str = "general", target: str = "", text: str = ""
+}
+@derive(std.Json)
+struct Attested { payload: str, signature: str }
+struct ClubPost {
+    event: ClubEvent, edited: bool = false, hidden: bool = false, pin: bool = false
+    hearts: Vec<str> = [], likes: Vec<str> = [], fires: Vec<str> = []
+}
+struct Board {
+    channels: Vec<str> = ["general","games","random"], posts: Vec<ClubPost> = []
+    mods: Vec<str> = [], muted: Vec<str> = [], locked: Vec<str> = []
+    title: str = "My community"
+}
+struct Club {
+    permit: str = "", owner: str = "", seed: str = "", me: str = "", board: Board = Board {}
+    saved: Vec<Envelope> = [], pages: Vec<Envelope> = [], before: str = ""
+    acts: Vec<ClubEvent> = [], seen: Set<str> = Set.new()
+    edit: str = "", selected: str = "", thread: str = ""
+    pins: bool = false, mentions: bool = false, ready: bool = false
+    blocked: Vec<str> = []
+}
+fn hex_token(t: str,n: u64) -> bool { t.len() == n && std.enc.is_lower_hex(t) }
+fn device_id(seed: str) -> str {
+    if !hex_token(seed,64) { return "" }
+    let bytes = std.enc.hex_decode_vec(seed) ?? return ""
+    if bytes.len() != 32 { return "" }
+    std.enc.hex_str(std.crypto.ed25519_public(tls.array32(bytes)))
+}
+fn access_token(secret: str) -> str { std.enc.hex_str(history_key(secret,"club-access-v1")) }
+fn issue_permit(secret: str,seed: str) -> str {
+    let pk = std.enc.hex_decode_vec(seed) ?? return ""
+    if pk.len() != 32 || !hex_token(secret,64) { return "" }
+    std.enc.hex_str(std.crypto.ed25519_sign_bytes(tls.array32(pk),"pulse-host-v1/${access_token(secret)}"))
+}
+fn parse_club(code: str) -> (str,str,str) {
+    let parts = code.trim().split(".")
+    if parts.len() != 4 || parts[0] != "pulse-club-v1" || !hex_token(parts[1],64) || !hex_token(parts[2],64) || !hex_token(parts[3],128) { return ("","","") }
+    (parts[1].clone(),parts[2].clone(),parts[3].clone())
+}
+fn club_context(secret: str,owner: str) -> str { digest("pulse-club-v1/$owner/$secret") }
+fn sign_event(secret: str,owner: str,seed: str,e: ClubEvent,iv: [u8]) -> Option<Envelope> {
+    if !hex_token(owner,64) || !hex_token(secret,64) || !hex_token(seed,64) || iv.len() != 12 || device_id(seed) != e.author { return .None }
+    let pk = std.enc.hex_decode_vec(seed) ?? return .None
+    let scope = club_context(secret,owner)
+    let payload = std.json.encode(e)
+    let signature = std.enc.hex_str(std.crypto.ed25519_sign_bytes(tls.array32(pk),"pulse/1/$scope/$payload"))
+    let raw = std.json.encode(Attested {payload:move payload,signature:move signature})
+    let bytes = std.bytes.Bytes.new()
+    let key = history_key(secret,"club-events-v1")
+    if (try std.crypto.aes_gcm_seal(key,iv,scope,raw,mut bytes)) is .Err(_) { return .None }
+    let packet = std.bytes.Bytes.new()
+    packet.push_bytes(iv); packet.push_bytes(bytes.view_of())
+    let box = std.enc.base64_str(packet.view_of(),.Standard)
+    if box.len() > 10240 { return .None }
+    .Some(Envelope {id:e.id.clone(),box:move box})
+}
+fn open_event(secret: str,owner: str,row: Envelope) -> Option<ClubEvent> {
+    if !hex_token(secret,64) || !hex_token(owner,64) || !hex_token(row.id,32) || row.box.len() > 10240 { return .None }
+    let bytes = std.enc.base64_decode_vec(row.box,.Standard) ?? return .None
+    if bytes.len() < 29 { return .None }
+    let scope = club_context(secret,owner)
+    let key = history_key(secret,"club-events-v1")
+    let raw = std.bytes.Bytes.new()
+    if (try std.crypto.aes_gcm_open(key,bytes[0..12],scope,bytes[12..bytes.len()],mut raw)) is .Err(_) { return .None }
+    let data = raw.to_str() ?? return .None
+    let wire = std.json.decode<Attested>(data) ?? return .None
+    let e = std.json.decode<ClubEvent>(wire.payload) ?? return .None
+    if e.id != row.id || !valid(e.name,24) || !hex_token(e.author,64) || e.time == 0 || e.time > 9000000000000 || e.text.len() > 3000 { return .None }
+    let pk = std.enc.hex_decode_vec(e.author) ?? return .None
+    let sig = std.enc.hex_decode_vec(wire.signature) ?? return .None
+    if sig.len() != 64 || !(std.crypto.ed25519_verify_bytes(tls.array32(pk),"pulse/1/$scope/${wire.payload}",sig) is .Valid) { return .None }
+    .Some(move e)
+}
+fn switch_tag(mut tags: Vec<str>,tag: str) {
+    if tags.contains(tag) { tags.retain { x => x != tag } }
+    else { tags.push(tag.clone()) }
+}
+fn channel_name(t: str) -> bool {
+    if !valid(t,22) || lower(t) != t { return false }
+    for c in t.chars() {
+        if !(c >= 97 && c <= 122 || c >= 48 && c <= 57 || c == 45 || c == 95) { return false }
+    }
+    true
+}
+fn club_admin(b: Board,owner: str,key: str) -> bool { key == owner || b.mods.contains(key) }
+fn apply_event(mut b: Board,owner: str,e: ClubEvent) -> bool {
+    let staff = club_admin(b,owner,e.author)
+    if e.op == "mod" || e.op == "mute" {
+        if e.author != owner || !hex_token(e.target,64) || e.target == owner { return false }
+        if e.op == "mod" { switch_tag(mut b.mods,e.target) } else { switch_tag(mut b.muted,e.target) }
+        return true
+    }
+    if b.muted.contains(e.author) { return false }
+    if e.op == "rename" && e.author == owner && valid(e.text,28) { b.title = e.text.clone(); return true }
+    if e.op == "channel" && staff && channel_name(e.text) && !b.channels.contains(e.text) {
+        b.channels.push(e.text.clone()); return true
+    }
+    if !b.channels.contains(e.channel) { return false }
+    if e.op == "lock" && staff { switch_tag(mut b.locked,e.channel); return true }
+    if b.locked.contains(e.channel) && !staff { return false }
+    if e.op == "post" {
+        if e.text.trim() == "" { return false }
+        if e.target != "" {
+            let found = false
+            for p in b.posts { if p.event.id == e.target && p.event.channel == e.channel && p.event.target == "" && !p.hidden { found = true; break } }
+            if !found { return false }
+        }
+        b.posts.push(ClubPost {event:e.clone()})
+        return true
+    }
+    for i in 0..b.posts.len() {
+        if b.posts[i].event.id != e.target || b.posts[i].event.channel != e.channel || b.posts[i].hidden { continue }
+        let mine = b.posts[i].event.author == e.author
+        if e.op == "edit" && mine && e.text.trim() != "" { b.posts[i].event.text = e.text.clone(); b.posts[i].edited = true; return true }
+        if e.op == "remove" && (mine || staff) { b.posts[i].hidden = true; b.posts[i].event.text = ""; return true }
+        if e.op == "pin" && staff { b.posts[i].pin = !b.posts[i].pin; return true }
+        if e.op == "heart" { switch_tag(mut b.posts[i].hearts,e.author); return true }
+        if e.op == "like" { switch_tag(mut b.posts[i].likes,e.author); return true }
+        if e.op == "fire" { switch_tag(mut b.posts[i].fires,e.author); return true }
+        return false
+    }
+    false
+}

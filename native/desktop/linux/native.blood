@@ -43,7 +43,7 @@ fn open_window() -> Option<Window> needs {Native} {
     let scroll = Native.scroll(0,0)
     let w = Window {frame,heading: Native.label(c"Pulse"),feed: Native.label(c""),compose: Native.entry(),password: Native.entry(),login: Native.button(c"Connect"),back: Native.button(c"Previous"),forward: Native.button(c"Next"),send: Native.button(c"Send"),status: Native.label(c"")}
     Native.mask(w.password,0)
-    Native.hint(w.password,c"Profile key or link code")
+    Native.hint(w.password,c"Invite or profile key")
     Native.hint(w.compose,c"Message or link authenticator code")
     Native.left(w.feed,0.0); Native.left(w.status,0.0); Native.left(w.heading,0.0)
     Native.add(frame,layout)

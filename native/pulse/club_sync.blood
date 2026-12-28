@@ -1,0 +1,126 @@
+namespace pulse
+
+const CLUB_VAULT: str = "chat.pulse.blood.clubs"
+fn vault_value(tag: str) -> str needs {ui.desktop.CredentialHost} {
+    let raw = ui.desktop.CredentialHost.get(CLUB_VAULT,tag) ?? return ""
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_bytes(raw)
+    bytes.to_str() ?? ""
+}
+fn save_vault(tag: str,value: str) -> bool needs {ui.desktop.CredentialHost} {
+    if (try ui.desktop.CredentialHost.set(CLUB_VAULT,tag,value)) is .Err(_) { return false }
+    vault_value(tag) == value
+}
+fn club_code(o: Online) -> str { "$CLUB_PREFIX${o.secret}.${o.club.owner}.${o.club.permit}" }
+fn club_path(s: State) -> str {
+    let root = std.path.parent(s.path) ?? "."
+    "$root/${club_context(s.online.secret,s.online.club.owner)}.club"
+}
+fn remember_community(mut s: State) needs {std.sys.Fs} {
+    let tag = club_context(s.online.secret,s.online.club.owner)
+    let title = s.online.club.board.title.clone()
+    for i in 0..s.prefs.communities.len() {
+        if s.prefs.communities[i].tag == tag {
+            if s.prefs.communities[i].title == title { return }
+            s.prefs.communities[i].title = title.clone()
+            prefs(mut s); return
+        }
+    }
+    s.prefs.communities.push(CommunityRef {tag:move tag,title:move title})
+    prefs(mut s)
+}
+fn enter_club(mut s: State,op: str,index: u64 = 0) needs {std.sys.Process,std.sys.Fs,std.sys.Random,ui.desktop.CredentialHost} {
+    let name = s.field.trim()
+    if !valid(name,24) { s.note = "Enter a display name first."; return }
+    let code = ""
+    if op == "join_club" {
+        let clip = std.sys.Process.run(std.sys.command("/usr/bin/pbpaste")) ?? return
+        code = clip.stdout.trim()
+    }
+    if op == "last_club" { code = vault_value("recent") }
+    if op == "reopen_club" && index < s.prefs.communities.len() {
+        code = vault_value("invite/${s.prefs.communities[index].tag}")
+    }
+    let (secret,owner,permit) = parse_club(code)
+    let seed = ""
+    if op == "new_club" {
+        seed = std.enc.hex_str(std.sys.Random.bytes(32) ?? [])
+        owner = device_id(seed)
+        secret = std.enc.hex_str(std.sys.Random.bytes(32) ?? [])
+        let dir = std.path.parent(s.path) ?? "."
+        permit = issue_permit(secret,std.sys.Fs.read_text("$dir/issuer.device") ?? "")
+        if permit == "" { s.note = "This host reserves community creation for its operator. Paste a community code or create a web room."; return }
+    }
+    if secret == "" || owner == "" { s.note = "Copy a complete community invite or create a community."; return }
+    let tag = club_context(secret,owner)
+    let root = std.path.parent(s.path) ?? "."
+    let marker = "$root/$tag.device"
+    if seed == "" { seed = vault_value(tag) }
+    if std.sys.Fs.exists(marker) ?? true {
+        let existing = std.sys.Fs.read_text(marker) ?? ""
+        if seed == "" || device_id(seed) != existing { s.note = "Unlock your original Keychain identity to rejoin."; return }
+    }
+    if seed == "" { seed = std.enc.hex_str(std.sys.Random.bytes(32) ?? []) }
+    if !hex_token(seed,64) || !save_vault(tag,seed) { s.note = "Allow Keychain access to keep your signing identity."; return }
+    if !save(marker,device_id(seed)) { s.note = "Cannot store the device identity marker."; return }
+    let c = Club {permit:move permit,owner:owner.clone(),seed:seed.clone(),me:device_id(seed)}
+    s.online = Online {name:move name,secret:move secret,club:move c,status:"Syncing community…"}
+    s.note = ""; s.field = ""; s.query = ""; s.draft = ""
+    if !save_vault("recent",club_code(s.online)) { s.note = "Copy the invite before leaving. Couldn't save it to Keychain." }
+    let raw = std.sys.Fs.read_text(club_path(s)) ?? ""
+    let saved = std.json.decode<Vec<Envelope>>(raw) ?? []
+    let _ = accept_rows(mut s.online,saved)
+    s.online.pending = std.json.decode<Vec<Envelope>>(std.sys.Fs.read_text(outbox(s)) ?? "") ?? []
+    rebuild_club(mut s.online)
+    s.online.club.ready = !s.online.club.saved.is_empty() || op == "new_club" || s.online.club.owner == s.online.club.me
+    if save_vault("invite/$tag",club_code(s.online)) { remember_community(mut s) }
+    else { s.note = "Copy your community code before leaving. Keychain did not save it." }
+}
+fn club_tick(mut s: State,mut job: Job) needs {std.sys.Fs,std.sys.Clock,std.sys.Threads,std.sys.Process,ui.desktop.Host} {
+    let now = millis_now()
+    let done = match job { .Running(t) => std.sys.Thread.is_finished(t), .Idle => false }
+    if done {
+        let raw = match move job { .Running(t) => std.sys.Thread.join(move t), .Idle => "" }
+        job = .Idle
+        let kind = s.online.busy.clone()
+        s.online.busy = ""
+        let ok = false
+        if kind == "send" {
+            ok = (std.json.decode<Receipt>(raw) ?? Receipt {saved:0}).saved == 1
+            if ok {
+                s.online.status = "Confirming delivery…"
+                begin_transfer(mut s.online,mut job,"latest")
+            }
+        } else {
+            let start = s.online.club.acts.len()
+            let ready = s.online.club.ready
+            ok = club_page(mut s.online,raw)
+            if ok && s.online.club.before == "" {
+                if s.online.club.acts.len() > start { s.online.idle_reads = 0 } else { s.online.idle_reads += 1 }
+            }
+            if ok && s.online.club.before == "" && s.online.club.acts.len() > start {
+                remember_community(mut s)
+                if save(club_path(s),std.json.encode(s.online.club.saved)) { let _ = cache_outbox(s) }
+                else { s.note = "Could not save the offline history." }
+                if ready && s.prefs.alerts {
+                    for i in start..s.online.club.acts.len() {
+                        let x = s.online.club.acts[i]
+                        if x.op == "post" && x.author != s.online.club.me && !s.online.club.blocked.contains(x.author) && !s.online.club.board.muted.contains(x.author) {
+                            let _ = try ui.desktop.notify(ui.desktop.Notification {title:"Pulse",body:"New community message"})
+                            break
+                        }
+                    }
+                }
+            }
+        }
+        if !ok {
+            s.online.club.before = ""; s.online.club.pages.clear()
+            s.online.status = "Offline · keeping queued messages"
+        }
+        s.online.due = now + club_delay(s.online,ok)
+    }
+    if job is .Idle && s.online.due <= now {
+        let kind = if s.online.club.before != "" { "backfill" } else if !s.online.pending.is_empty() { "send" } else { "latest" }
+        begin_transfer(mut s.online,mut job,kind)
+    }
+}

@@ -1,4 +1,4 @@
-# Pulse Blood 0.13.0 · Self-hosting guide
+# Pulse Blood 0.14.0 · Self-hosting guide
 
 Pulse is a self-hosted community chat app. The Apple silicon Mac app runs both the native client and the host. The Windows and Linux packages contain a native text chat client and a separate host with a browser interface. The iOS Simulator and Android packages open that interface in native WebViews.
 
@@ -6,7 +6,7 @@ All application logic, platform bindings written for Pulse and automated tests a
 
 **Keep the preview on trusted test networks.** [Blood’s project page](https://blood-lang.org/) identifies the language as pre-alpha and its TLS and cryptography as unaudited. Host operators can access normal conversations, files and relayed media. The separate locked Mac chats encrypt text only. They are experimental. Keep sensitive information out of this preview. The host accepts registrations, and the first account owns Pulse HQ. No public deployment, telemetry service, domain or trusted certificate is included.
 
-This guide covers profile-based servers. **Pulse Online** uses a different protocol for encrypted text with browser friends. See the [online quick start](../../README.md).
+This guide covers profile-based servers. **Pulse Online** supports signed communities and older encrypted browser rooms. See the [online quick start](../../README.md).
 
 ## Start on this Mac
 

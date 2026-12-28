@@ -1,0 +1,56 @@
+namespace pulsecloud
+
+fn home() -> Reply {
+    let html = """
+    <!doctype html><html lang="en"><head><meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Pulse · Group chat built in Blood</title>
+    <meta name="description" content="Download Pulse for encrypted community chat or join a Pulse Web room for voice and video.">
+    <style>
+    :root{color-scheme:dark;background:#101016;color:#f9f8fd;font:16px/1.55 system-ui,sans-serif;--ink:#ff466b;--dim:#b9b8c7;--line:#32313e}
+    *{box-sizing:border-box}body{margin:0}main{max-width:1100px;margin:auto;padding:0 5vw 32px}a{color:inherit;text-decoration:none}
+    nav,footer,.brand,.links,.buttons,.header{display:flex;align-items:center;gap:18px}nav,footer,.header{justify-content:space-between}
+    nav{height:90px;border-bottom:1px solid var(--line)}.brand{font-size:24px;font-weight:800;letter-spacing:-1px;gap:10px}
+    .links,footer{color:var(--dim);font-size:14px}a:hover{text-decoration:underline}a:focus-visible{outline:3px solid #ffa3ba;outline-offset:6px}
+    .hero{padding:78px 0 64px;display:grid;grid-template-columns:1.15fr 1fr;gap:48px;align-items:center}
+    h1{font-size:clamp(48px,5.8vw,78px);line-height:1.01;letter-spacing:-.065em;margin:18px 0 24px}h1 span{color:#ff6081}
+    .eyebrow,small{font:600 11px/1.6 ui-monospace,monospace;letter-spacing:.13em;color:#ff93aa}
+    p{color:var(--dim);margin:12px 0 20px}p.intro{font-size:18px;max-width:430px}
+    .buttons{gap:12px;flex-wrap:wrap;margin-top:26px}.button{background:#282733;padding:13px 19px;border-radius:12px;font-weight:700;font-size:15px}.primary{background:#ff5375;color:#17090d}
+    .chat{border-radius:22px;border:1px solid #393745;background:#1b1b24;box-shadow:0 25px 90px #02020788;overflow:hidden}
+    .header{padding:18px 22px;background:#21202b;border-bottom:1px solid #363543}.header span{font-size:12px;color:#adacbb}
+    .post{display:flex;gap:14px;margin:24px 22px}.post p{margin:2px 0 6px;font-size:15px;color:#e3e1eb}
+    .circle{width:38px;height:38px;flex:none;display:grid;place-content:center;border-radius:50%;font-weight:800;background:#f79ab2;color:#47182e}
+    .blue{background:#94d5f4;color:#163753}.post small{margin-left:8px;font-size:10px;color:#a8a6bb}
+    .pill{font-size:13px;background:#3e2835;border:1px solid #ad4664;color:#ff9bb0;padding:3px 10px;border-radius:12px;display:inline-block}
+    .foot{border-top:1px solid var(--line);color:#a09fac;padding:14px 22px;font-size:13px}
+    .grid{display:grid;grid-template-columns:1fr 1fr;gap:36px;border-top:1px solid var(--line);padding:32px 0}
+    h2{font-size:22px;letter-spacing:-.035em;margin:6px 0}footer{border-top:1px solid var(--line);padding:18px 0;flex-wrap:wrap}
+    @media(max-width:790px){.hero,.grid{grid-template-columns:1fr;gap:22px}.hero{padding:40px 0}.grid{padding:22px 0}.chat{max-width:490px}nav{height:70px}.links{font-size:13px;gap:12px}.brand{font-size:20px}}
+    </style></head><body><main>
+    <nav><div class="brand"><svg width="39" height="34" viewBox="0 0 40 34" aria-hidden="true"><path d="M3 14v6M9 10v14M15 3v28M21 12v10M27 7v20M33 11v12M39 15v4" fill="none" stroke="#ff466b" stroke-linecap="round" stroke-width="3.6"/></svg>Pulse</div>
+    <div class="links"><a href="#join">How to join</a><a href="https://github.com/anmolsrivastavadev-pixel/pulse">GitHub ↗</a></div></nav>
+    <section class="hero"><div><div class="eyebrow">OPEN SOURCE &nbsp; / &nbsp; DESKTOP PREVIEW</div>
+    <h1>Your group.<br><span>On Pulse.</span></h1>
+    <p class="intro">Make plans in channels, reply in threads and catch up on encrypted messages while your friends are offline.</p>
+    <div class="buttons"><a class="button primary" href="https://github.com/anmolsrivastavadev-pixel/pulse/releases/tag/v0.14.0">Download Pulse ↓</a>
+    <a class="button" href="https://anmolsrivastavadev-pixel.github.io/pulse/">Open Pulse Web ↗</a></div>
+    <p>Mac · Windows · Linux</p></div>
+    <aside class="chat" aria-label="Example conversation"><div class="header"><b># &nbsp;game-night</b><span>Example chat</span></div>
+    <div class="post"><div class="circle">A</div><div><b>Ari</b><small>7:02 PM</small><p>Friday at eight? I can host.</p><span class="pill">♥ &nbsp; 3</span></div></div>
+    <div class="post"><div class="circle blue">J</div><div><b>Jay</b><small>7:06 PM</small><p>I’m in. Save a spot for Leo!</p></div></div>
+    <div class="post"><div class="circle">A</div><div><b>Ari</b><small>7:07 PM</small><p>Done. I’ll post the call link here.</p></div></div>
+    <div class="foot">Encrypted community · Device signatures</div></aside></section>
+    <section id="join" class="grid"><div><small>01 &nbsp; COMMUNITY CODE</small><h2>Join on desktop</h2>
+    <p>Copy your code. On Mac choose Pulse Online, enter a name and click Paste code. On Windows or Linux paste the code in the top box, enter a name in the message box and select Connect.</p></div>
+    <div><small>02 &nbsp; WEB INVITE</small><h2>Chat or call in a browser</h2>
+    <p>Open the full link your friend shared. Enter a nickname, then select Voice or Video to join a call. Web rooms and desktop communities have separate histories.</p></div></section>
+    <footer><span>Pulse Blood · Free hosting has usage limits.</span><a href="https://github.com/anmolsrivastavadev-pixel/pulse/blob/main/SECURITY.md">Privacy &amp; security ↗</a></footer>
+    </main></body></html>
+    """
+    let r = reply(200,html)
+    r.headers.insert("content-type","text/html; charset=utf-8")
+    r.headers.insert("content-security-policy","default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'")
+    r.headers.insert("referrer-policy","no-referrer")
+    move r
+}

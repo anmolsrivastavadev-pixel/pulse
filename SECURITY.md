@@ -2,7 +2,15 @@
 
 Treat this as experimental software. Neither Pulse nor its encryption implementation has had an independent security audit. Use disposable accounts and low-sensitivity conversations.
 
-## Online invite rooms
+## Signed desktop communities
+
+Community invites grant read access to every channel and historical version in the encrypted log. Roles, locks, hide actions and mutes are app-level controls. A hidden message persists in earlier events. Someone with a code can forward it, impersonate a display name with a different signing key, bypass the interface or consume the available quota. Move to a new community if a code leaks.
+
+The app signs an event with the device's Ed25519 key and encrypts it with AES-GCM before sending it to the Blood service. The service checks the community permit, stores ciphertext and assigns ordering. It can observe timing, sizes, access tokens, identifiers and addresses. The app trusts server ordering. This design has no forward secrecy or recovery for a lost owner signing key. Short device labels help compare senders but do not establish real-world identity.
+
+The operator Mac stores its issuer key as a private file in the Pulse Blood data directory. Mac signing keys and saved codes use Keychain. The profile list can include community titles. Windows and Linux use local signing key files in the user's private profile directory. Protect those files and your OS account. A copied code, clipboard history, private key or unlocked session may grant access. Calls open a separate browser room with a channel-specific link. No community history is sent to that web room.
+
+## Legacy web invite rooms
 
 A full link is a shared secret. The Mac app derives separate archive-access and encryption values from the link and uses the browser edition’s authenticated encryption format. The URL fragment stays on the client during a normal website request. The app passes archive authorization and encrypted messages to the system HTTPS client through standard input.
 

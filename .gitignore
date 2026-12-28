@@ -15,3 +15,10 @@ test-results/
 *.pending
 *.pending.recent
 PulseData/
+
+*.device
+*.club
+*.recent
+.vercel/
+.pulse-blood/
+bootstrap

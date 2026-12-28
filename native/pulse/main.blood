@@ -3,7 +3,9 @@ namespace pulse
 @derive(std.Json)
 pub struct Account { name: str, key: str, addr: str, vault: str = "" }
 @derive(std.Json)
-pub struct Prefs { accounts: Vec<Account> = [], theme: u64 = 0, alerts: bool = false, compact: bool = false }
+pub struct CommunityRef { tag: str, title: str }
+@derive(std.Json)
+pub struct Prefs { communities: Vec<CommunityRef> = [], accounts: Vec<Account> = [], theme: u64 = 0, alerts: bool = false, compact: bool = false }
 pub enum Msg {
     Tick, CloudTick, Draft(str), Field(str), Second(str), Search(str)
     Action { op: str, id: u64 }

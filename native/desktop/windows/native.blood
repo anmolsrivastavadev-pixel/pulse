@@ -33,7 +33,7 @@ fn control(parent: u64,kind: str,text: str,x: i32,y: i32,width: i32,height: i32,
 fn open_window() -> Option<Window> needs {Native} {
     let frame = control(0,"STATIC","Pulse",100,100,804,626)
     if frame == 0 { return .None }
-    let _ = control(frame,"STATIC","Profile key or link code",18,20,175,24)
+    let _ = control(frame,"STATIC","Invite or profile key",18,20,175,24)
     let w = Window {
         frame, password: control(frame,"EDIT","",190,16,444,28,0x8000a0)
         login: control(frame,"BUTTON","Connect",646,16,115,30)

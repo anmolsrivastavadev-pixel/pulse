@@ -1,30 +1,8 @@
 namespace pulse
 
-struct Online {
-    name: str = "", secret: str = "", channel: str = "general"
-    list: Vec<Letter> = [], older: str = "", newest: str = "", busy: str = ""
-    pending: Vec<Envelope> = [], due: u64 = 0, status: str = ""
-    limit: u64 = 7, scheduled: bool = false, quote: str = "", cached: str = ""
-}
-struct Transfer { secret: str, payload: str }
-enum Job { Idle, Running(std.sys.Thread<str>) }
-fn finish_job(move j: Job) {
-    match move j { .Idle => (), .Running(t) => { let _ = std.sys.Thread.join(move t) } }
-}
-fn do_transfer(move q: Transfer) -> str needs {std.sys.Process} { history_post(q.secret,q.payload) }
-fn begin_transfer(mut o: Online,mut j: Job,kind: str) needs {std.sys.Threads,std.sys.Process} {
-    if o.secret == "" || !(j is .Idle) || kind == "older" && o.older == "" { return }
-    let data = if kind == "send" { std.json.encode(Batch {op:"append",rows:[o.pending[0].clone()]}) }
-        else { std.json.encode(Fetch {before: if kind == "older" { o.older.clone() } else { "0" }}) }
-    let q = Transfer {secret:o.secret.clone(),payload:move data}
-    match std.sys.Thread.spawn(move q,{move item => do_transfer(move item)}) {
-        .Ok(t) => { finish_job(move j); j = .Running(move t); o.busy = kind.clone() }
-        .Err(_) => o.status = "Unable to start the download. Try Refresh."
-    }
-}
 fn outbox(s: State) -> str {
     let root = std.path.parent(s.path) ?? "."
-    let tag = digest("outgoing/${s.online.secret}")
+    let tag = if s.online.club.owner == "" { digest("outgoing/${s.online.secret}") } else { club_context(s.online.secret,s.online.club.owner) }
     "$root/$tag.pending"
 }
 fn recent_path(s: State) -> str { "${outbox(s)}.recent" }
@@ -44,36 +22,6 @@ fn cache_outbox(s: State) -> bool needs {std.sys.Fs} {
     let path = outbox(s)
     if s.online.pending.is_empty() { let _ = try std.sys.Fs.remove(path); return true }
     save(path,std.json.encode(s.online.pending))
-}
-fn add_letters(mut o: Online,items: Vec<Letter>) -> u64 {
-    let ids = Set.new<str>()
-    for p in o.list { let _ = ids.insert(p.id.clone()) }
-    let count: u64 = 0
-    for p in items {
-        if valid_letter(p) && ids.insert(p.id.clone()) { o.list.push(p.clone()); count += 1 }
-    }
-    if count != 0 {
-        o.list.sort_by { x,y =>
-            if x.time < y.time { .Less } else if x.time > y.time { .Greater }
-            else if x.id < y.id { .Less } else if x.id > y.id { .Greater } else { .Equal }
-        }
-    }
-    count
-}
-fn absorb(mut o: Online,raw: str,older: bool) -> bool {
-    let .Some(page) = parse_history(raw) else { return false }
-    let batch: Vec<Letter> = []
-    let contains = false
-    for row in page.rows {
-        if row.cursor == o.newest { contains = true }
-        if read_letter(o.secret,row) is .Some(p) { batch.push(p.clone()) }
-    }
-    let n = add_letters(mut o,batch)
-    if older || o.newest == "" || (!contains && page.rows.len() == 64) { o.older = page.next ?? "" }
-    if older { o.limit += n }
-    if !older && !page.rows.is_empty() { o.newest = page.rows[0].cursor.clone() }
-    o.status = if batch.len() == page.rows.len() { "Encrypted history synced" } else { "Skipped unverifiable messages" }
-    true
 }
 fn online_tick(mut s: State,mut job: Job) needs {std.sys.Fs,std.sys.Clock,std.sys.Threads,std.sys.Process,ui.desktop.Host} {
     let now = millis_now()

@@ -5,6 +5,7 @@ pub struct World { rooms: Vec<Room> = [], posts: Vec<Post> = [], users: Vec<Pers
 @derive(std.Json)
 pub struct Response { error: str = "", me: u64 = 0, room: u64 = 0, world: World = World {} }
 struct Client {
+    remote: Online = Online {}, pos: u64 = 0,
     addr: str, ca: str, key: str = "", snapshot: Response = Response {}
     title: str = "Pulse   /   Connect", log: str = "", note: str = "", next: u64 = 0
 }
@@ -72,25 +73,30 @@ fn chat_step(mut c: Client,event: u64,secret: str,input: str) -> bool needs {std
     event == 1 || event == 4
 }
 pub fn main() -> u8 {
-    provide {std.sys.Host,Native,std.Unsafe} {
+    provide {std.sys.Host,Native,std.Unsafe,std.sys.Threads.Live} {
         let args = std.os.args()
         let target = if args.len() == 0 { LOCAL } else { args[0].clone() }
         let ca = std.sys.Fs.read_text("ca.pem") ?? ""
-        let c = Client {addr: target.clone(),ca: move ca,note: target.clone(),log: "Sign in with a profile key or a 24-character link code from your Mac.\nUse the message box for your authenticator code when linking.\n\nCreate a profile using the Pulse host in your browser."}
+        let c = Client {addr: target.clone(),ca: move ca,note: target.clone(),log: "Online chat  ·  Paste a community code or full web invite above.\nType your name in the message box, then click Connect.\n\nPrivate server  ·  Enter a profile key or a 24-character link code.\nUse the message box for your authenticator code when linking."}
         let .Some(w) = open_window() else { return 2 }
         defer dispose(w)
+        let job: Job = .Idle
+        defer finish_job(move job)
         let last = ""
         loop {
             let event = events(w)
             if event == 9 { break }
-            if event != 0 || last == "" || (c.snapshot.me != 0 && millis_now() >= c.next) {
+            if event != 0 || last == "" || (c.snapshot.me != 0 && millis_now() >= c.next) || (c.remote.secret != "" && (millis_now() >= c.remote.due || c.remote.busy != "")) {
                 let secret = if event == 1 { read(w.password) } else { "" }
                 let input = if event != 0 { read(w.compose) } else { "" }
                 if event == 1 { put(w.password,"") }
                 if (event == 2 || event == 3) && input != "" { c.note = "Send or clear your draft before changing rooms." }
+                else if c.remote.secret != "" || (event == 1 && c.snapshot.me == 0 && (secret.trim().starts_with(CLUB_PREFIX) || secret.trim().starts_with(INVITE_PREFIX))) {
+                    if remote_step(mut c,mut job,event,secret,input) { put(w.compose,"") }
+                }
                 else if chat_step(mut c,event,secret,input) { put(w.compose,"") }
                 put(w.heading,c.title); put(w.status,c.note)
-                put(w.login,if c.snapshot.me > 0 { "Disconnect" } else { "Connect" })
+                put(w.login,if c.snapshot.me > 0 || c.remote.secret != "" { "Disconnect" } else { "Connect" })
                 if last != c.log || last == "" { show_feed(w.feed,c.log); last = c.log.clone() }
             }
             pause(20)

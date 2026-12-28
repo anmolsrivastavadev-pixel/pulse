@@ -1,0 +1,50 @@
+namespace pulsecloud
+
+@derive(std.Json)
+struct Reply { statusCode: u64 = 200, headers: Map<str,str> = Map.new(), body: str }
+@derive(std.Json)
+struct Lambda { body: str }
+@derive(std.Json)
+struct Incoming { method: str, path: str = "", body: Option<str> = .None, encoding: Option<str> = .None }
+fn reply(status: u64,data: str) -> Reply {
+    let headers = Map.new<str,str>()
+    headers.insert("content-type","application/json")
+    headers.insert("cache-control","private, no-store")
+    headers.insert("x-content-type-options","nosniff")
+    let body = if status >= 400 { std.json.encode(data) } else { data.clone() }
+    Reply {statusCode:status,headers:move headers,body:move body}
+}
+fn answer(raw: str) -> Reply needs {std.sys.Env,http.Client} {
+    let proxy = std.json.decode<Lambda>(raw) ?? return reply(400,"invalid invocation")
+    let input = std.json.decode<Incoming>(proxy.body) ?? return reply(400,"invalid request")
+    if input.method == "GET" || input.method == "HEAD" { if input.path == "/" { return home() }; return reply(200,"{\"service\":\"Pulse\",\"runtime\":\"Blood\",\"version\":1}") }
+    if input.method != "POST" { return reply(405,"method") }
+    let body = input.body ?? ""
+    if body.len() > 24576 { return reply(413,"too large") }
+    if (input.encoding ?? "") == "base64" {
+        let raw_bytes = std.enc.base64_decode_vec(body,.Standard) ?? return reply(400,"invalid format")
+        let data = std.bytes.Bytes.new()
+        data.push_bytes(raw_bytes)
+        body = data.to_str() ?? return reply(400,"invalid text")
+    }
+    let parcel = std.json.decode<Parcel>(body) ?? return reply(400,"invalid parcel")
+    let issuer = std.sys.Env.var("PULSE_ISSUER") ?? return reply(503,"unconfigured")
+    if !valid_capability(issuer.trim(),parcel) { return reply(403,"invalid community") }
+    let store = std.sys.Env.var("PULSE_STORE") ?? return reply(503,"unconfigured store")
+    let token = std.sys.Env.var("BLOB_READ_WRITE_TOKEN") ?? return reply(503,"unconfigured storage")
+    channel(Vault {token:token.trim(),store:store.trim()},parcel)
+}
+pub fn main() -> u8 {
+    provide { std.sys.Host, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {allow_http:true,allow_private_ips:true}) } {
+        let endpoint = std.sys.Env.var("AWS_LAMBDA_RUNTIME_API") ?? return 2
+        let url = "http://$endpoint/2018-06-01/runtime/invocation"
+        loop {
+            let req = http.ClientRequest.get("$url/next").with_timeout(http.ClientTimeout {total_ms:0,headers_ms:0,idle_ms:0})
+            let event = http.Client.execute(req) ?? return 3
+            let id = event.headers.get("lambda-runtime-aws-request-id") ?? return 4
+            let raw = event.text() ?? return 5
+            let res = http.ClientRequest.post("$url/$id/response").with_json_body(std.json.encode(answer(raw)))
+            let _ = http.Client.execute(res) ?? return 6
+        }
+    }
+}

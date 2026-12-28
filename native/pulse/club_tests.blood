@@ -1,0 +1,137 @@
+namespace pulse
+
+fn club_sample(seed: str,op: str,text: str,target: str = "",channel: str = "general") -> ClubEvent {
+    let id = digest("$seed/$op/$text/$target/$channel")
+    ClubEvent {id:id[0..32].clone(),name:"Ava",author:device_id(seed),time:1222222222000,op:op.clone(),text:text.clone(),target:target.clone(),channel:channel.clone()}
+}
+fn signed_sample(secret: str,owner: str,seed: str,e: ClubEvent,cursor: str) -> Envelope {
+    let nonce = std.enc.hex_decode_vec(e.id[0..24]) ?? []
+    let .Some(row) = sign_event(secret,owner,seed,e,nonce) else { assert false; return Envelope {id:"",box:""} }
+    row.cursor = cursor.clone()
+    row
+}
+test "community codes round trip and channel call links are separate" {
+    let o = Online {secret:digest("demo"),club:Club {owner:device_id(digest("test-founder")),permit:issue_permit(digest("demo"),digest("test"))}}
+    let (key,founder,permit) = parse_club(club_code(o))
+    assert key == o.secret && founder == o.club.owner && permit == o.club.permit
+    let (bad,_,_) = parse_club("${club_code(o)}.more")
+    assert bad == ""
+    let link = call_invite(o)
+    assert invite_key(link) != "" && invite_key(link) != o.secret
+    o.channel = "games"
+    assert link != call_invite(o)
+    assert !link.contains(founder)
+}
+test "signed posts bind the device, owner, archive and row id" {
+    let seed = digest("founder")
+    let owner = device_id(seed)
+    let key = digest("example")
+    let e = club_sample(seed,"post","Hi!")
+    let row = signed_sample(key,owner,seed,e,"10")
+    assert open_event(key,owner,row) is .Some(_)
+    assert open_event(key,device_id(digest("other")),row) is .None
+    assert open_event(digest("elsewhere"),owner,row) is .None
+    let iv: [u8;12] = [8;12]
+    assert sign_event(key,owner,digest("imposter"),e,iv) is .None
+    row.id = "abababababababababababababababab"
+    assert open_event(key,owner,row) is .None
+}
+test "a shared name does not grant edits or owner actions" {
+    let a = digest("test-owner")
+    let b = digest("test-guest")
+    let owner = device_id(a)
+    let guest = device_id(b)
+    let board = Board {}
+    let post = club_sample(a,"post","Original")
+    assert apply_event(mut board,owner,post)
+    assert !apply_event(mut board,owner,club_sample(b,"edit","fake",post.id))
+    assert !apply_event(mut board,owner,club_sample(b,"mod","",guest))
+    assert !apply_event(mut board,owner,club_sample(b,"channel","private"))
+    assert !apply_event(mut board,owner,club_sample(b,"pin","",post.id))
+    assert apply_event(mut board,owner,club_sample(a,"mod","",guest))
+    assert apply_event(mut board,owner,club_sample(b,"channel","my-team"))
+    assert apply_event(mut board,owner,club_sample(b,"pin","",post.id))
+    assert !apply_event(mut board,owner,club_sample(b,"edit","fake",post.id))
+    assert apply_event(mut board,owner,club_sample(a,"edit","Real",post.id))
+    assert board.posts[0].event.text == "Real" && board.posts[0].pin
+    assert apply_event(mut board,owner,club_sample(a,"mute","",guest))
+    assert !apply_event(mut board,owner,club_sample(b,"post","muted"))
+    assert apply_event(mut board,owner,club_sample(a,"lock",""))
+    assert !apply_event(mut board,owner,club_sample(digest("third"),"post","locked"))
+}
+test "newest-first cursors load older pages, merge offline posts and deduplicate" {
+    let a = digest("first")
+    let b = digest("second")
+    let key = digest("community")
+    let owner = device_id(a)
+    let root = club_sample(a,"post","In a thread")
+    let reply = club_sample(b,"post","Agreed",root.id)
+    let r1 = signed_sample(key,owner,a,root,"10")
+    let r2 = signed_sample(key,owner,b,reply,"20")
+    let r3 = signed_sample(key,owner,b,club_sample(b,"heart","",root.id),"30")
+    let o = Online {secret:key.clone(),club:Club {owner:owner.clone(),me:device_id(b)},pending:[r2.clone()]}
+    let first = std.json.encode(HistoryPage {rows:[r3.clone(),r2.clone()],next:.Some("20")})
+    assert club_page(mut o,first) && o.club.before == "20" && !o.club.ready
+    assert club_page(mut o,std.json.encode(HistoryPage {rows:[r1.clone()]}))
+    assert o.club.board.posts.len() == 2 && o.club.board.posts[0].hearts.len() == 1
+    assert o.pending.is_empty() && o.club.ready
+    assert club_page(mut o,first) && o.club.saved.len() == 3 && o.club.before == ""
+    let offline = Online {secret:key.clone(),club:Club {owner:owner.clone(),me:device_id(b)}}
+    assert accept_rows(mut offline,o.club.saved) == 3
+    rebuild_club(mut offline)
+    assert offline.club.board.posts[1].event.target == root.id
+    assert !std.json.encode(o.club.saved).contains("Agreed")
+}
+test "optional encrypted community sync across separate clients with the original owner offline" {
+    provide {std.sys.Host} {
+        if (std.sys.Env.var("PULSE_CLUB_TEST") ?? "") != "1" { return }
+        let a = std.enc.hex_str(std.sys.Random.bytes(32) ?? [])
+        let b = std.enc.hex_str(std.sys.Random.bytes(32) ?? [])
+        let key = std.enc.hex_str(std.sys.Random.bytes(32) ?? [])
+        let founder = device_id(a)
+        let dir = std.sys.Env.var("PULSE_TEST_ISSUER") ?? ""
+        let permit = issue_permit(key,std.sys.Fs.read_text(dir) ?? "")
+        assert permit.len() == 128
+        let chan = signed_sample(key,founder,a,club_sample(a,"channel","studio"),"")
+        let receipt = history_post(key,std.json.encode(Batch {op:"append",rows:[chan.clone()]}),permit)
+        assert (std.json.decode<Receipt>(receipt) ?? Receipt {saved:0}).saved == 1
+        let guest = Online {secret:key.clone(),club:Club {owner:founder.clone(),me:device_id(b)}}
+        assert club_page(mut guest,history_post(key,std.json.encode(Fetch {}),permit))
+        assert guest.club.board.channels.contains("studio")
+        let msg = signed_sample(key,founder,b,club_sample(b,"post","Offline owner test","","studio"),"")
+        let send = history_post(key,std.json.encode(Batch {op:"append",rows:[msg.clone()]}),permit)
+        assert (std.json.decode<Receipt>(send) ?? Receipt {saved:0}).saved == 1
+        assert history_post(key,std.json.encode(Batch {op:"append",rows:[msg.clone()]}),permit) == send
+        let fresh = Online {secret:key.clone(),club:Club {owner:founder.clone(),me:founder.clone()}}
+        assert club_page(mut fresh,history_post(key,std.json.encode(Fetch {}),permit))
+        assert fresh.club.board.posts.len() == 1 && fresh.club.board.posts[0].event.text == "Offline owner test"
+        assert fresh.club.board.posts[0].event.author == guest.club.me
+    }
+}
+
+test "Mac outbox and community list survive closing before delivery" {
+    provide {std.sys.Host,ui.desktop.CredentialHost.Memory} {
+        let dir = std.sys.Env.var("PULSE_TEST_CLUB_DIR") ?? return
+        if std.sys.Fs.exists("$dir/issuer.device") ?? true { assert false; return }
+        assert save("$dir/issuer.device",digest("disposable"))
+        let s = State {path:"$dir/profiles.json",field:"Kai"}
+        enter_club(mut s,"new_club")
+        assert s.online.club.me == s.online.club.owner && s.online.club.owner != ""
+        assert publish_club(mut s,"post","","Queued private note")
+        let bits = std.sys.Fs.read_text(outbox(s)) ?? ""
+        assert bits != "" && !bits.contains("Queued private note")
+        let profile = std.sys.Fs.read_text(s.path) ?? ""
+        assert !profile.contains(s.online.secret) && !profile.contains(s.online.club.seed)
+        let next = State {path:s.path.clone(),field:"Kai",prefs:std.json.decode<Prefs>(profile) ?? Prefs {}}
+        enter_club(mut next,"reopen_club",0)
+        assert next.online.club.me == s.online.club.me
+        assert next.online.pending.len() == 1 && next.online.club.board.posts[0].event.text == "Queued private note"
+    }
+}
+
+test "quiet community polling backs off and pending delivery takes precedence" {
+    let o = Online {idle_reads:9}
+    assert club_delay(o,true) == 900000
+    o.pending.push(Envelope {id:"",box:""})
+    assert club_delay(o,true) == 0 && club_delay(o,false) > 0
+}

@@ -1,0 +1,19 @@
+namespace authority
+pub fn main() -> u8 {
+    provide {std.sys.Host} {
+        let home = std.sys.Env.var("HOME") ?? return 1
+        let path = "$home/Library/Application Support/Pulse Blood/issuer.device"
+        if !(std.sys.Fs.exists(path) ?? true) {
+            let seed = std.sys.Random.bytes(32) ?? return 2
+            let out = std.sys.AtomicFile.create(path,384) ?? return 3
+            if (try out.write_all(std.enc.hex_str(seed))) is .Err(_) { std.sys.AtomicFile.abort(move out); return 4 }
+            if (try std.sys.AtomicFile.commit(move out)) is .Err(_) { return 5 }
+        }
+        let seed = std.enc.hex_decode_vec(std.sys.Fs.read_text(path) ?? "") ?? return 6
+        if seed.len() != 32 { return 7 }
+        let key: [u8;32] = [0;32]
+        for i in 0..32u64 { key[i] = seed[i] }
+        if (try std.sys.Stdio.write_out(std.enc.hex_str(std.crypto.ed25519_public(key)))) is .Err(_) { return 8 }
+        0
+    }
+}

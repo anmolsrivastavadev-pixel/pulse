@@ -1,0 +1,100 @@
+namespace pulsecloud
+
+@derive(std.Json)
+struct Row { id: str, box: str, cursor: str = "" }
+@derive(std.Json)
+struct Segment { rows: Vec<Row> = [], first: u64 = 1 }
+@derive(std.Json)
+struct Page { rows: Vec<Row> = [], next: Option<str> = .None }
+@derive(std.Json)
+struct Request { op: str, rows: Vec<Row> = [], before: str = "0" }
+@derive(std.Json)
+struct Parcel { access: str, permit: str, data: str }
+struct Entry { part: Segment = Segment {}, tag: str = "" }
+struct Vault { token: str, store: str }
+fn valid_capability(issuer: str,q: Parcel) -> bool {
+    if issuer.len() != 64 || q.access.len() != 64 || q.permit.len() != 128 || !std.enc.is_lower_hex(q.access) { return false }
+    let raw = std.enc.hex_decode_vec(issuer) ?? return false
+    let sig = std.enc.hex_decode_vec(q.permit) ?? return false
+    if raw.len() != 32 || sig.len() != 64 { return false }
+    let key: [u8;32] = [0;32]
+    for i in 0..32u64 { key[i] = raw[i] }
+    std.crypto.ed25519_verify_bytes(key,"pulse-host-v1/${q.access}",sig) is .Valid
+}
+fn valid_record(r: Row) -> bool {
+    r.id.len() == 32 && std.enc.is_lower_hex(r.id) && r.box.len() >= 64 && r.box.len() <= 10240 &&
+        r.cursor == "" && (try std.enc.base64_decode_vec(r.box,.Standard)) is .Ok(_)
+}
+fn get_part(v: Vault,path: str) -> Option<Entry> needs {http.Client} {
+    let host = std.text.ascii_lower_str(v.store)
+    let url = "https://$host.private.blob.vercel-storage.com/$path?cache=0"
+    let req = http.ClientRequest.get(url).with_header("authorization","Bearer ${v.token}") ?? return .None
+    let res = http.Client.execute(req) ?? return .None
+    if res.status == 404 { return .Some(Entry {}) }
+    if res.status != 200 { return .None }
+    let tag = res.headers.get("etag") ?? return .None
+    let part = std.json.decode<Segment>(res.text() ?? "") ?? return .None
+    if tag == "" || part.rows.len() > 64 || part.first == 0 { return .None }
+    .Some(Entry {part:move part,tag:tag.clone()})
+}
+fn put_part(v: Vault,path: str,part: Segment,tag: str) -> u64 needs {http.Client} {
+    let req = http.ClientRequest.put("https://vercel.com/api/blob/?pathname=$path").with_json_body(std.json.encode(part))
+    req = req.with_header("authorization","Bearer ${v.token}") ?? return 500
+    req = req.with_header("x-api-version","13") ?? return 500
+    req = req.with_header("x-vercel-blob-store-id",v.store) ?? return 500
+    req = req.with_header("x-vercel-blob-access","private") ?? return 500
+    req = req.with_header("x-add-random-suffix","0") ?? return 500
+    req = req.with_header("x-content-type","application/json") ?? return 500
+    req = req.with_header("x-allow-overwrite",if tag == "" { "0" } else { "1" }) ?? return 500
+    if tag != "" { req = req.with_header("x-if-match",tag) ?? return 500 }
+    let res = http.Client.execute(req) ?? return 503
+    res.status.to_u64()
+}
+fn pack(part: Segment) -> Page {
+    let page = Page {}
+    let i = part.rows.len()
+    while i > 0 { i -= 1; page.rows.push(part.rows[i].clone()) }
+    if part.first > 1 { page.next = .Some("${part.first}") }
+    move page
+}
+fn append_one(mut part: Segment,row: Row) -> bool {
+    if part.rows.len() >= 64 { return false }
+    let next = part.first+part.rows.len()
+    let value = row.clone()
+    value.cursor = "$next"
+    part.rows.push(move value)
+    true
+}
+fn channel(v: Vault,box: Parcel) -> Reply needs {http.Client} {
+    let q = std.json.decode<Request>(box.data) ?? return reply(400,"bad request")
+    let key = std.enc.hex_32(std.crypto.sha256("store/${box.access}"))
+    let head = "pulse-$key.json"
+    if q.op == "read" {
+        let cursor = std.num.parse_u64(q.before) ?? return reply(400,"bad cursor")
+        if cursor != 0 && (cursor <= 1 || (cursor-1)%64 != 0) { return reply(400,"bad cursor") }
+        let path = if cursor == 0 { head.clone() } else { "pulse-$key-${cursor-64}.json" }
+        let .Some(entry) = get_part(v,path) else { return reply(503,"read unavailable") }
+        if cursor != 0 && entry.tag == "" { return reply(404,"page missing") }
+        return reply(200,std.json.encode(pack(entry.part)))
+    }
+    if q.op != "append" || q.rows.len() != 1 || !valid_record(q.rows[0]) { return reply(400,"invalid row") }
+    let .Some(entry) = get_part(v,head) else { return reply(503,"storage unavailable") }
+    let done = "{\"saved\":1}"
+    for r in entry.part.rows {
+        if r.id == q.rows[0].id { return if r.box == q.rows[0].box { reply(200,done) } else { reply(409,"id conflict") } }
+    }
+    if entry.part.rows.len() == 64 {
+        let path = "pulse-$key-${entry.part.first}.json"
+        let status = put_part(v,path,entry.part,"")
+        if status < 200 || status >= 300 {
+            let .Some(past) = get_part(v,path) else { return reply(503,"archive busy") }
+            if std.json.encode(past.part) != std.json.encode(entry.part) { return reply(503,"archive unavailable") }
+        }
+        entry.part = Segment {first:entry.part.first+64}
+    }
+    if !append_one(mut entry.part,q.rows[0]) { return reply(409,"retry") }
+    let status = put_part(v,head,entry.part,entry.tag)
+    if status >= 200 && status < 300 { return reply(200,done) }
+    if status == 409 || status == 412 { return reply(409,"refresh and retry") }
+    reply(503,"save unavailable ($status)")
+}

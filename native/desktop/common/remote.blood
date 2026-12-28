@@ -1,0 +1,160 @@
+namespace pulse
+
+fn lower(t: str) -> str { std.text.ascii_lower_str(t) }
+fn digest(t: str) -> str { std.enc.hex_32(std.crypto.sha256(t)) }
+fn remote_root() -> str needs {std.sys.Env} {
+    let base = std.sys.Env.var(if std.os.target() is .Windows { "LOCALAPPDATA" } else { "HOME" }) ?? ""
+    if base == "" { return "" }
+    "$base/.pulse-blood"
+}
+fn remote_path(o: Online) -> str needs {std.sys.Env} { "${remote_root()}/${club_context(o.secret,o.club.owner)}" }
+fn remote_open(mut c: Client,code: str,name: str) -> bool needs {std.sys.Random,std.sys.Fs,std.sys.Env} {
+    if !valid(name,24) { c.note = "Type your display name in the message box."; return false }
+    let (key,owner,permit) = parse_club(code)
+    if key == "" { key = invite_key(code) }
+    if key == "" { c.note = "Invalid invite."; return false }
+    let root = remote_root()
+    if root == "" || (try std.sys.Fs.make_dir_all(root)) is .Err(_) { c.note = "Cannot access profile folder."; return false }
+    let o = Online {name:name.clone(),secret:key.clone(),club:Club {owner:owner.clone(),permit:move permit}}
+    let path = remote_path(o)
+    if owner != "" {
+        let file = "$path.device"
+        if !(std.sys.Fs.exists(file) ?? true) {
+            let seed = std.enc.hex_str(std.sys.Random.bytes(32) ?? [])
+            if seed.len() != 64 || !save(file,seed) { c.note = "Could not save device identity."; return false }
+        }
+        o.club.seed = std.sys.Fs.read_text(file) ?? ""
+        o.club.me = device_id(o.club.seed)
+        if o.club.me == "" { c.note = "Device key unavailable."; return false }
+    }
+    o.pending = std.json.decode<Vec<Envelope>>(std.sys.Fs.read_text("$path.pending") ?? "") ?? []
+    let raw = std.sys.Fs.read_text("$path.recent") ?? ""
+    if owner != "" {
+        let _ = accept_rows(mut o,std.json.decode<Vec<Envelope>>(raw) ?? [])
+        rebuild_club(mut o)
+        o.club.ready = !o.club.saved.is_empty()
+    } else { let _ = absorb(mut o,raw,false) }
+    c.remote = move o; c.pos = 0; c.log = ""; c.note = "Loading encrypted history…"
+    true
+}
+fn remote_send(mut o: Online,body: str) -> bool needs {std.sys.Clock,std.sys.Random,std.sys.Fs,std.sys.Env} {
+    if body == "" || body.len() > 3000 { return false }
+    let id = std.enc.hex_str(std.sys.Random.bytes(16) ?? [])
+    let iv = std.sys.Random.bytes(12) ?? []
+    if id.len() != 32 || iv.len() != 12 { return false }
+    let row = Envelope {id:"",box:""}
+    if o.club.owner == "" {
+        let post = Letter {id:move id,channel:o.channel.clone(),name:o.name.clone(),time:seconds()*1000,body:body.clone()}
+        row = seal_letter(o.secret,post,iv) ?? return false
+    } else {
+        if !o.club.ready { return false }
+        let e = ClubEvent {id:move id,channel:o.channel.clone(),name:o.name.clone(),time:seconds()*1000,author:o.club.me.clone(),op:"post",text:body.clone()}
+        let board = o.club.board.clone()
+        if !apply_event(mut board,o.club.owner,e) { return false }
+        row = sign_event(o.secret,o.club.owner,o.club.seed,e,iv) ?? return false
+    }
+    o.pending.push(move row)
+    if !save("${remote_path(o)}.pending",std.json.encode(o.pending)) {
+        let _ = o.pending.pop() ?? return false
+        return false
+    }
+    o.due = 0
+    true
+}
+fn remote_feed(mut c: Client) {
+    let o = c.remote
+    let rows: Vec<str> = []
+    let title = if o.club.owner == "" { "Pulse Online" } else { o.club.board.title.clone() }
+    c.title = "$title   /   #${o.channel}"
+    for p in o.club.board.posts {
+        if p.hidden || p.event.channel != o.channel { continue }
+        let marks = p.hearts.len()+p.likes.len()+p.fires.len()
+        let tail = if marks == 0 { "" } else { "   ·   $marks reactions" }
+        let tag = if p.pin { "Pinned  " } else if p.event.target != "" { "↳  " } else { "" }
+        rows.push("$tag${p.event.name} · ${cut(p.event.author,8)}    ${cut(p.event.text,400)}$tail")
+    }
+    for p in o.list {
+        if p.channel == o.channel { rows.push("${p.name}    ${cut(p.body,400)}") }
+    }
+    let start = rows.len()-std.num.min(rows.len(),40u64)
+    let lines = rows.slice(start,rows.len())
+    c.log = if lines.is_empty() { "No messages in this channel yet." } else { std.text.join(lines,"\r\n\r\n") }
+}
+fn remote_step(mut c: Client,mut job: Job,event: u64,secret: str,input: str) -> bool needs {std.sys.Clock,std.sys.Fs,std.sys.Random,std.sys.Env,std.sys.Threads,std.sys.Process} {
+    let clear = false
+    if event == 1 && c.remote.secret != "" {
+        if !(job is .Idle) { c.note = "Wait for sync before disconnecting."; return false }
+        c.remote = Online {}; c.title = "Pulse   /   Connect"; c.note = "Disconnected"; c.log = "Enter your invite and display name to reconnect."
+        return true
+    }
+    if event == 1 {
+        if !remote_open(mut c,secret,input.trim()) { return false }
+        remote_feed(mut c); clear = true
+    }
+    if event == 2 || event == 3 {
+        c.remote.due = 0; c.remote.idle_reads = 0
+        let n = c.remote.club.board.channels.len()
+        c.pos = if event == 2 { (c.pos+n-1)%n } else { (c.pos+1)%n }
+        c.remote.channel = c.remote.club.board.channels[c.pos].clone()
+        remote_feed(mut c)
+    }
+    if event == 4 {
+        clear = remote_send(mut c.remote,input.trim())
+        if !clear { c.note = "Check sync status, permissions and the 3000 byte limit."; return false }
+    }
+    let done = match job { .Running(t) => std.sys.Thread.is_finished(t), .Idle => false }
+    if done {
+        let raw = match move job { .Running(t) => std.sys.Thread.join(move t), .Idle => "" }
+        job = .Idle
+        let mode = c.remote.busy.clone()
+        c.remote.busy = ""
+        let ok = false
+        let club = c.remote.club.owner != ""
+        let path = remote_path(c.remote)
+        if mode == "send" {
+            ok = (std.json.decode<Receipt>(raw) ?? Receipt {saved:0}).saved == 1
+            if ok {
+                if !club {
+                    let _ = c.remote.pending.remove(0) ?? return false
+                    let _ = save("$path.pending",std.json.encode(c.remote.pending))
+                }
+                begin_transfer(mut c.remote,mut job,"latest")
+            }
+        } else if club {
+            let n = c.remote.club.saved.len()
+            ok = club_page(mut c.remote,raw)
+            if ok && c.remote.club.before == "" { if n == c.remote.club.saved.len() { c.remote.idle_reads += 1 } else { c.remote.idle_reads = 0 } }
+            if ok && n != c.remote.club.saved.len() {
+                if save("$path.recent",std.json.encode(c.remote.club.saved)) { let _ = save("$path.pending",std.json.encode(c.remote.pending)) }
+            }
+        } else {
+            ok = absorb(mut c.remote,raw,false)
+            if ok && c.remote.cached != digest(raw) && save("$path.recent",raw) { c.remote.cached = digest(raw) }
+        }
+        if !ok { c.remote.club.before = ""; c.remote.club.pages.clear(); c.remote.status = "Offline · retrying" }
+        c.remote.due = millis_now()+if club { club_delay(c.remote,ok) } else if !ok { 18000 } else if !c.remote.pending.is_empty() || c.remote.club.before != "" { 0 } else { 10000 }
+        remote_feed(mut c)
+    }
+    if job is .Idle && millis_now() >= c.remote.due {
+        let op = if c.remote.club.before != "" { "backfill" } else if c.remote.pending.is_empty() { "latest" } else { "send" }
+        begin_transfer(mut c.remote,mut job,op)
+    }
+    c.note = "${c.remote.name}    ·    ${c.remote.status}    ·    ${c.remote.pending.len()} pending"
+    clear
+}
+
+test "a cloud desktop can show a signed community without a running local host" {
+    let c = Client {addr:LOCAL,ca:""}
+    let issuer = digest("test issuer")
+    let secret = digest("sample")
+    let seed = digest("owner")
+    let owner = device_id(seed)
+    c.remote = Online {name:"Jo",secret:secret.clone(),club:Club {owner:owner.clone(),me:owner.clone(),permit:issue_permit(secret,issuer)}}
+    let e = ClubEvent {id:"0123456789abcdef0123456789abcdef",author:owner.clone(),name:"Jo",time:1000,op:"post",text:"Team hello"}
+    let nonce: [u8;12] = [2;12]
+    let .Some(row) = sign_event(secret,owner,seed,e,nonce) else { assert false; return }
+    row.cursor = "1"
+    assert club_page(mut c.remote,std.json.encode(HistoryPage {rows:[row.clone()]}))
+    remote_feed(mut c)
+    assert c.log.contains("Team hello") && c.title.contains("#general")
+}

@@ -1,4 +1,14 @@
-# Pulse Blood 0.13.0 · Release checks
+# Pulse Blood 0.14.0 · Release checks
+
+## Online communities
+
+The live Blood archive on Vercel and the older web rooms can operate independently of the owner’s Mac. The table below describes the separate profile server and longer-term release goals.
+
+- The Mac package passed 53 tests with local TLS, synthetic media, silent output, live web history, cloud community sync and an isolated offline queue enabled. A guest posted to a signed channel and a fresh client recovered that post without an active owner session.
+- Four backend tests passed. The live service rejected an invalid permit. An overlapping-write test retained all three confirmed writes and returned a conflict for the fourth.
+- Both assembled desktop clients passed four model and protocol tests on the Mac and cross-compiled for x64. Physical Windows and Linux runtime tests are still needed.
+- Mobile community clients, native internet media relay, server-enforced community access controls, independent audit and guaranteed availability are outside this preview.
+
 
 On a Mac, open Pulse, pick your name and choose **Try a chat**. This works offline. It creates a conversation with a built-in bot visible only to your profile through the app. Other people on the internet cannot reach this Mac through Pulse’s default settings.
 

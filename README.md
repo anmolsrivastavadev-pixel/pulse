@@ -1,12 +1,26 @@
 # Pulse Blood
 
-**100% Blood application source** · [MIT license](LICENSE) · **v0.13.0 preview**
+**100% Blood application source** · [MIT license](LICENSE) · **v0.14.0 preview**
 
-[Download for Mac, Windows or Linux](https://github.com/anmolsrivastavadev-pixel/pulse/releases/tag/v0.13.0) · [Open Pulse Web](https://anmolsrivastavadev-pixel.github.io/pulse/) · [Test results](native/pulse/RELEASE.md) · [Security](SECURITY.md)
+[Pulse home](https://pulse-blood-cloud.vercel.app/) · [Download for Mac, Windows or Linux](https://github.com/anmolsrivastavadev-pixel/pulse/releases/tag/v0.14.0) · [Open Pulse Web](https://anmolsrivastavadev-pixel.github.io/pulse/) · [Test results](native/pulse/RELEASE.md) · [Security](SECURITY.md)
 
-Pulse is an open-source group chat app. On Mac you can join an existing web room for encrypted text, or run a community server with accounts, channels, files and calls. The two modes use separate identities and history.
+Pulse is open-source group chat for friends. Desktop communities sync encrypted messages through a [Blood server on Vercel](native/cloud). The creator’s computer can be off. The Mac app also includes an independent private server with richer features. Web rooms remain available for browser calls and existing invite links.
 
-## Chat with friends online
+## Start a community
+
+1. On the operator Mac, open **Pulse Blood → Pulse Online**, enter a display name and click **Create community**. Type a name in the sidebar and choose **Rename**. Add a channel using a lowercase name such as `game-night`.
+2. Click **Copy community code**. Send the complete code privately to friends. Everyone with the code can read the full log, including hidden posts. Creation is reserved for the deployment operator to protect the free quota. Anyone can [run a separate deployment](native/cloud).
+3. **Mac friends** copy the code, open **Pulse Online**, enter a name and choose **Paste code**. Reopen saved groups with **My communities**. Invitations and signing keys use Keychain.
+4. **Windows and Linux friends** open the [desktop chat client](native/desktop), paste the code into the top box and type a display name in the message box. Choose **Connect**. The bundled local host can stay closed.
+5. On Mac use the arrow beside a message to open its thread. The three-dot menu offers reactions, editing your own messages, hiding posts and role-dependent controls. Search, pins, mentions and notifications are available. Choose **Open call** for browser voice or video and **Copy call link** to invite a friend to that channel’s separate web room.
+
+Community members have a signing key per device. A short identifier distinguishes repeated display names. These signatures do not verify a real person. Community roles govern the app view. Locked channels restrict posting in the app. They do not make messages private from other invite holders.
+
+Wait for pending deliveries to clear. If you close early, reopen the same community on the same computer to retry. Active communities normally sync every 12 seconds. Quiet communities slow to one minute and eventually 15 minutes. On Mac use refresh to check immediately. Windows and Linux also refresh when switching channels.
+
+[Free storage quotas](https://vercel.com/docs/vercel-blob/usage-and-pricing) can interrupt access. The host runs on demand and has no uptime guarantee. This preview is intended for small trusted groups. It has no independent security audit.
+
+## Use an existing web room
 
 1. Open **Pulse Blood** on an Apple silicon Mac running macOS 15 or later. Select **Pulse Online** and enter a display name.
 2. Choose **Create room**. Choose **Copy invite link** and privately share the entire link. Keep a copy for yourself or choose **Save favorite** to store one link in Keychain.
@@ -52,7 +66,7 @@ blood build -o Pulse
 
 ## Source language
 
-The main branch has 57 Blood source and test files and seven Blood package descriptors, including the source checker. There are no JavaScript files, npm packages or embedded browser scripts in the native app. It uses system frameworks, the Blood runtime and packages, and platform tools such as curl. The local host renders HTML and CSS. The online archive is a separate external service.
+The main branch has 69 Blood source and test files and nine Blood package descriptors, including the source checker. There are no JavaScript files, npm packages or embedded browser scripts in the native app. It uses system frameworks, the Blood runtime and packages, and platform tools such as curl. The local host renders HTML and CSS. The community archive runs the Blood package in `native/cloud`. The legacy browser archive remains a separate service.
 
 [GitHub Linguist](https://github.com/github-linguist/linguist/blob/main/docs/overrides.md#detectable) cannot label an unregistered language. The [source checker](tools/source-check) counts tracked Blood source, package descriptors and support files, and exits with a failure if it finds an unclassified path. It checks filenames only. Run it from a Git checkout with Blood installed.
 

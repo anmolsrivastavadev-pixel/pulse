@@ -1,0 +1,36 @@
+namespace pulsecloud
+
+test "only deployment-signed capabilities authorize a community" {
+    let bytes: [u8;32] = [7;32]
+    let issuer = std.enc.hex_str(std.crypto.ed25519_public(bytes))
+    let access = std.enc.hex_32(std.crypto.sha256("fixture"))
+    let q = Parcel {access:access.clone(),permit:std.enc.hex_str(std.crypto.ed25519_sign_bytes(bytes,"pulse-host-v1/$access")),data:""}
+    assert valid_capability(issuer,q)
+    q.access = std.enc.hex_32(std.crypto.sha256("somewhere else"))
+    assert !valid_capability(issuer,q)
+    assert !valid_capability("",q)
+}
+test "segments preserve monotonically numbered cursors with no recent history cutoff" {
+    let seg = Segment {}
+    for i in 0..64u64 { assert append_one(mut seg,Row {id:"$i",box:"opaque"}) }
+    assert !append_one(mut seg,Row {id:"x",box:"opaque"})
+    let page = pack(seg)
+    assert page.rows[0].cursor == "64" && page.rows[63].cursor == "1" && page.next is .None
+    let more = Segment {first:65}
+    assert append_one(mut more,Row {id:"x",box:"opaque"})
+    let next = pack(more)
+    assert (next.next ?? "") == "65" && next.rows[0].cursor == "65"
+}
+test "only bounded opaque records without caller-supplied cursors pass" {
+    let r = Row {id:"00112233445566778899aabbccddeeff",box:std.enc.base64_str(Vec.filled<u8>(88,8),.Standard)}
+    assert valid_record(r)
+    r.cursor = "900"
+    assert !valid_record(r)
+    r.cursor = ""; r.box = "bad"
+    assert !valid_record(r)
+}
+test "homepage exposes public download links without embedded scripts" {
+    let page = home()
+    assert page.body.contains("Download Pulse") && !page.body.contains("<script")
+    assert (page.headers.lookup("referrer-policy") ?? "") == "no-referrer"
+}

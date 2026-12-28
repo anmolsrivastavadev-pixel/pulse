@@ -57,16 +57,27 @@ fn read_letter(secret: str,row: Envelope) -> Option<Letter> {
     .Some(move p)
 }
 
+const CLUB_API: str = "https://pulse-blood-cloud.vercel.app/api/pulse"
+@derive(std.Json)
+struct CloudParcel { access: str, permit: str, data: str }
+
 // No bearer credentials, message content or invite keys in process arguments.
-fn history_post(secret: str,payload: str) -> str needs {std.sys.Process} {
+fn history_post(secret: str,payload: str,permit: str = "") -> str needs {std.sys.Process} {
     let cap = history_key(secret,"history-access-v2")
     if cap.len() != 32 || payload.len() > 16000 { return "" }
-    let cmd = std.sys.command("/usr/bin/curl")
-    cmd.args = ["-q","--fail","--silent","--proto","=https","--max-time","12","--max-filesize","1048576","--config","-",HISTORY_API]
+    let exe = if std.os.target() is .Windows { "C:/Windows/System32/curl.exe" } else { "/usr/bin/curl" }
+    let cmd = std.sys.command(exe)
+    let url = if permit == "" { HISTORY_API } else { CLUB_API }
+    cmd.args = ["-q","--fail","--silent","--proto","=https","--max-time","12","--max-filesize","1048576","--config","-",url]
     cmd.timeout_ns = 15000000000
     let token = std.enc.hex_str(cap)
     let json = std.json.encode(payload)
     let data = "header = \"Origin: https://anmolsrivastavadev-pixel.github.io\"\nheader = \"Content-Type: application/json\"\nheader = \"Authorization: Bearer $token\"\ndata-binary = $json\n"
+    if permit != "" {
+        if !hex_token(permit,128) { return "" }
+        let parcel = std.json.encode(CloudParcel {access:access_token(secret),permit:permit.clone(),data:payload.clone()})
+        data = "header = \"Content-Type: application/json\"\ndata-binary = ${std.json.encode(parcel)}\n"
+    }
     let child = std.sys.spawn_stdin(cmd) ?? return ""
     if (try child.write_all(data)) is .Err(_) { std.sys.PipeChild.abort(move child); return "" }
     let result = std.sys.PipeChild.close(move child) ?? return ""

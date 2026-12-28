@@ -9,6 +9,7 @@ fn room_event(mut s: State,mut job: Job,move m: Msg,mut c: ui.Cmds<Msg>) needs {
         .Tick => s.timer = false
         .Second(_) => ()
         .Action {op,id} => {
+            if op == "web_call" || op == "copy_call" { open_call(mut s,op == "copy_call"); return }
             if op == "close" {
                 if !(job is .Idle) { s.note = "Finishing the current sync. Try again shortly."; return }
                 s.online = Online {}
@@ -16,9 +17,12 @@ fn room_event(mut s: State,mut job: Job,move m: Msg,mut c: ui.Cmds<Msg>) needs {
                 return
             }
             if s.online.secret == "" {
-                if op == "submit" { online_open(mut s,"saved_link") }
+                if op == "library" { s.online.library = !s.online.library; s.note = ""; return }
+                if op == "new_club" || op == "join_club" || op == "last_club" || op == "reopen_club" { enter_club(mut s,op,id) }
+                if op == "submit" && !s.online.library { online_open(mut s,"saved_link") }
                 if op == "favorite" || op == "saved_link" || op == "paste_link" || op == "create_link" { online_open(mut s,op) }
-            } else {
+            } else if s.online.club.owner != "" { club_action(mut s,op,id) }
+            else {
                 if op == "submit" { online_send(mut s) }
                 if op == "save_room" {
                     s.note = if remember_link(s.online.secret) { "Favorite invite saved in Keychain." } else { "Cannot save to Keychain." }
@@ -48,7 +52,7 @@ fn room_event(mut s: State,mut job: Job,move m: Msg,mut c: ui.Cmds<Msg>) needs {
         }
     }
     if s.online.secret == "" { return }
-    online_tick(mut s,mut job)
+    if s.online.club.owner == "" { online_tick(mut s,mut job) } else { club_tick(mut s,mut job) }
     if !s.online.scheduled {
         s.online.scheduled = true
         c.after(std.time.millis(if job is .Idle { 600 } else { 120 }),.CloudTick)
@@ -58,14 +62,27 @@ fn room_event(mut s: State,mut job: Job,move m: Msg,mut c: ui.Cmds<Msg>) needs {
 fn online_view(s: State,mut v: ui.View<Msg>) {
     let a = accent(s)
     let o = s.online
+    if o.club.owner != "" { club_view(s,mut v); return }
+    if o.secret == "" && o.library { community_library(s,mut v); return }
     if o.secret == "" {
         v.col("home",ui.Box {h:.Fill,align:.Center,justify:.Center,style:flat(mut v,RAIL)}) {mut v =>
-            v.col("join",ui.Box {w:.Fixed(470.0),gap:16.0,pad:ui.Insets.all(34.0),style:flat(mut v,BASE,20.0)}) {mut v =>
+            v.col("join",ui.Box {w:.Fixed(530.0),gap:12.0,pad:ui.Insets.all(28.0),style:flat(mut v,BASE,20.0)}) {mut v =>
                 v.row("brand",ui.Box.row(12.0)) {mut v => brand(mut v,a,1.0); txt(mut v,"Pulse Online",24.0,INK,true) }
-                prose(mut v,"why","Join an encrypted text room. Anyone with your full invite can read its history. Names are unverified.",15.0,SOFT)
+                prose(mut v,"why","Share invites privately. Anyone with an invite can read all channels and earlier messages, including hidden posts.",15.0,SOFT)
                 input(mut v,"display","Display name",s.field)
-                btn(mut v,"saved","Open my saved room",act("saved_link"),a)
-                btn(mut v,"favorite","Open Keychain favorite",act("favorite"))
+                txt(mut v,"COMMUNITIES   ·   MAC KEYCHAIN",11.0,MUTED,true)
+                v.row("clubs",ui.Box.row(8.0)) {mut v =>
+                    btn(mut v,"recent","My communities",act("library"))
+                    btn(mut v,"joinClub","Paste code",act("join_club"))
+                    btn(mut v,"newClub","Create community",act("new_club"),a)
+                }
+                prose(mut v,"clubTip","Invites and signing keys stay in Keychain. This Mac saves community names locally. Display names can repeat.",13.0,SOFT)
+                line(mut v,"separator")
+                txt(mut v,"WEB ROOMS   ·   SHARED LINKS",11.0,MUTED,true)
+                v.row("stored",ui.Box.row(8.0)) {mut v =>
+                    btn(mut v,"saved","Open my saved room",act("saved_link"))
+                    btn(mut v,"favorite","Open Keychain favorite",act("favorite"))
+                }
                 v.row("choices",ui.Box.row(12.0)) {mut v =>
                     btn(mut v,"join","Paste invite",act("paste_link"))
                     btn(mut v,"new","Create room",act("create_link"))
@@ -82,6 +99,7 @@ fn online_view(s: State,mut v: ui.View<Msg>) {
             v.row("title",ui.Box.row(10.0)) {mut v => brand(mut v,a,0.8);txt(mut v,"Pulse",24.0,INK,true) }
             btn(mut v,"copy","Copy invite link",act("copy_link"),a)
             btn(mut v,"save","Save favorite",act("save_room"))
+            btn(mut v,"call","Voice or video on web",act("web_call"))
             txt(mut v,"ONLINE CHANNELS",11.0,MUTED,true)
             entry(mut v,"gen","general","number",act("switch_channel",0),o.channel=="general",a)
             entry(mut v,"games","games","number",act("switch_channel",1),o.channel=="games",a)

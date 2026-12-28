@@ -1,0 +1,131 @@
+namespace pulse
+
+struct Online {
+    club: Club = Club {}
+    name: str = "", secret: str = "", channel: str = "general"
+    list: Vec<Letter> = [], older: str = "", newest: str = "", busy: str = ""
+    pending: Vec<Envelope> = [], due: u64 = 0, status: str = ""
+    library: bool = false, idle_reads: u64 = 0, limit: u64 = 7, scheduled: bool = false, quote: str = "", cached: str = ""
+}
+struct Transfer { secret: str, payload: str, permit: str }
+enum Job { Idle, Running(std.sys.Thread<str>) }
+fn finish_job(move j: Job) {
+    match move j { .Idle => (), .Running(t) => { let _ = std.sys.Thread.join(move t) } }
+}
+fn do_transfer(move q: Transfer) -> str needs {std.sys.Process} { history_post(q.secret,q.payload,q.permit) }
+fn begin_transfer(mut o: Online,mut j: Job,kind: str) needs {std.sys.Threads,std.sys.Process} {
+    if o.secret == "" || !(j is .Idle) || kind == "older" && o.older == "" { return }
+    let data = if kind == "send" { std.json.encode(Batch {op:"append",rows:[o.pending[0].clone()]}) }
+        else { std.json.encode(Fetch {before: if kind == "older" { o.older.clone() } else if kind == "backfill" { o.club.before.clone() } else { "0" }}) }
+    let q = Transfer {secret:o.secret.clone(),payload:move data,permit:o.club.permit.clone()}
+    match std.sys.Thread.spawn(move q,{move item => do_transfer(move item)}) {
+        .Ok(t) => { finish_job(move j); j = .Running(move t); o.busy = kind.clone() }
+        .Err(_) => o.status = "Unable to start the download. Try Refresh."
+    }
+}
+fn add_letters(mut o: Online,items: Vec<Letter>) -> u64 {
+    let ids = Set.new<str>()
+    for p in o.list { let _ = ids.insert(p.id.clone()) }
+    let count: u64 = 0
+    for p in items {
+        if valid_letter(p) && ids.insert(p.id.clone()) { o.list.push(p.clone()); count += 1 }
+    }
+    if count != 0 {
+        o.list.sort_by { x,y =>
+            if x.time < y.time { .Less } else if x.time > y.time { .Greater }
+            else if x.id < y.id { .Less } else if x.id > y.id { .Greater } else { .Equal }
+        }
+    }
+    count
+}
+fn absorb(mut o: Online,raw: str,older: bool) -> bool {
+    let .Some(page) = parse_history(raw) else { return false }
+    let batch: Vec<Letter> = []
+    let contains = false
+    for row in page.rows {
+        if row.cursor == o.newest { contains = true }
+        if read_letter(o.secret,row) is .Some(p) { batch.push(p.clone()) }
+    }
+    let n = add_letters(mut o,batch)
+    if older || o.newest == "" || (!contains && page.rows.len() == 64) { o.older = page.next ?? "" }
+    if older { o.limit += n }
+    if !older && !page.rows.is_empty() { o.newest = page.rows[0].cursor.clone() }
+    o.status = if batch.len() == page.rows.len() { "Encrypted history synced" } else { "Skipped unverifiable messages" }
+    true
+}
+// Cursor order comes from the archive. Client clocks never decide permissions.
+fn accept_rows(mut o: Online,rows: Vec<Envelope>) -> u64 {
+    let n: u64 = 0
+    for row in rows {
+        if o.club.seen.contains(row.id) { continue }
+        let cursor = std.num.parse_u64(row.cursor) ?? 0
+        if cursor == 0 { continue }
+        let .Some(e) = open_event(o.secret,o.club.owner,row) else { continue }
+        if !o.club.saved.is_empty() && cursor <= (std.num.parse_u64(o.club.saved[o.club.saved.len()-1].cursor) ?? 0) { continue }
+        let _ = o.club.seen.insert(row.id.clone())
+        o.club.acts.push(e.clone())
+        o.club.saved.push(row.clone())
+        n += 1
+    }
+    n
+}
+fn rebuild_club(mut o: Online) {
+    let board = Board {}
+    for e in o.club.acts { let _ = apply_event(mut board,o.club.owner,e) }
+    let pending: Vec<Envelope> = []
+    let visited = Set.new<str>()
+    for row in o.pending {
+        if o.club.seen.contains(row.id) || !visited.insert(row.id.clone()) { continue }
+        let .Some(e) = open_event(o.secret,o.club.owner,row) else { continue }
+        if e.author != o.club.me { continue }
+        let _ = apply_event(mut board,o.club.owner,e)
+        pending.push(row.clone())
+    }
+    o.pending = move pending
+    o.club.board = move board
+}
+fn club_page(mut o: Online,raw: str) -> bool {
+    let .Some(page) = parse_history(raw) else { return false }
+    let stop = false
+    let mut_before = std.num.parse_u64(o.club.before) ?? 18446744073709551615u64
+    for row in page.rows {
+        let cursor = std.num.parse_u64(row.cursor) ?? 0
+        if cursor == 0 || cursor >= mut_before { return false }
+        mut_before = cursor
+        if !o.club.saved.is_empty() && cursor <= (std.num.parse_u64(o.club.saved[o.club.saved.len()-1].cursor) ?? 0) { stop = true; break }
+        o.club.pages.push(row.clone())
+    }
+    let next = page.next ?? ""
+    if !stop && next != "" {
+        if page.rows.is_empty() || next != page.rows[page.rows.len()-1].cursor { return false }
+        o.club.before = next.clone()
+        o.status = "Loading earlier activity…"
+        return true
+    }
+    let ordered: Vec<Envelope> = []
+    while !o.club.pages.is_empty() {
+        let row = o.club.pages.pop() ?? break
+        ordered.push(move row)
+    }
+    let n = accept_rows(mut o,ordered)
+    if n != 0 || !o.club.ready { rebuild_club(mut o) }
+    o.club.before = ""
+    o.club.ready = true
+    o.status = if n < ordered.len() { "Skipped unverifiable activity" } else { "Community synced" }
+    true
+}
+fn call_invite(o: Online) -> str {
+    if o.club.owner == "" { return "$INVITE_PREFIX${o.secret}" }
+    let channel = history_key(o.secret,"club-call-v1/${o.club.owner}/${o.channel}")
+    if channel.len() != 32 { return "" }
+    "$INVITE_PREFIX${std.enc.hex_str(channel)}"
+}
+
+// Back off quiet rooms. Explicit refresh and posting bypass the idle interval.
+fn club_delay(o: Online,ok: bool) -> u64 {
+    if !ok { return 30000 }
+    if o.club.before != "" || !o.pending.is_empty() { return 0 }
+    if o.idle_reads < 3 { return 12000 }
+    if o.idle_reads < 6 { return 60000 }
+    900000
+}

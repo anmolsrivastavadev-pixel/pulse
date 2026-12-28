@@ -1,0 +1,169 @@
+namespace pulse
+
+fn club_match(o: Online,p: ClubPost,query: str) -> bool {
+    let e = p.event
+    if e.channel != o.channel || p.hidden || o.club.blocked.contains(e.author) { return false }
+    if o.club.thread != "" && e.id != o.club.thread && e.target != o.club.thread { return false }
+    if o.club.pins && !p.pin { return false }
+    if o.club.mentions && !lower(e.text).contains("@${lower(o.name)}") { return false }
+    query == "" || lower(e.text).contains(query) || lower(e.name).contains(query)
+}
+fn club_side(s: State,mut v: ui.View<Msg>) {
+    let o = s.online
+    let c = o.club
+    let a = accent(s)
+    let staff = club_admin(c.board,c.owner,c.me)
+    v.col("side",ui.Box {w:.Fixed(268.0),h:.Fill,pad:ui.Insets.all(18.0),gap:10.0,style:flat(mut v,RAIL)}) {mut v =>
+        v.row("brand",ui.Box.row(10.0)) {mut v => brand(mut v,a,0.75);txt(mut v,"Pulse",22.0,INK,true) }
+        txt(mut v,cut(c.board.title,23),17.0,INK,true)
+        btn(mut v,"invite","Copy community code",act("copy_club"),a)
+        txt(mut v,"CHANNELS",11.0,MUTED,true)
+        v.scroll("channels",ui.Box {h:.Fill,gap:5.0}) {mut v =>
+            for i in 0..c.board.channels.len() {
+                let ch = c.board.channels[i]
+                entry(mut v,"ch$i",ch,if c.board.locked.contains(ch) { "lock.fill" } else { "number" },act("goto",i),o.channel == ch,a)
+            }
+        }
+        if staff {
+            input(mut v,"new","Channel or community name",s.second,2)
+            v.row("create",ui.Box.row(6.0)) {mut v =>
+                btn(mut v,"add","Add channel",act("channel"))
+                if c.owner == c.me { btn(mut v,"name","Rename",act("rename")) }
+            }
+        }
+        line(mut v,"end")
+        txt(mut v,"VOICE & VIDEO   ·   PULSE WEB",11.0,MUTED,true)
+        v.row("calls",ui.Box.row(6.0)) {mut v =>
+            btn(mut v,"call","Open call",act("web_call"))
+            btn(mut v,"copy","Copy call link",act("copy_call"))
+        }
+        txt(mut v,"${cut(o.name,15)}  ·  ${cut(c.me,8)}",13.0,INK,true)
+        v.row("foot",ui.Box.row(6.0)) {mut v =>
+            btn(mut v,"alert",if s.prefs.alerts { "Alerts on" } else { "Alerts off" },act("alerts"))
+            btn(mut v,"leave","Leave",act("close"))
+        }
+    }
+}
+fn club_item(s: State,i: u64,mut v: ui.View<Msg>) {
+    let c = s.online.club
+    let p = c.board.posts[i]
+    let e = p.event
+    let a = accent(s)
+    let staff = club_admin(c.board,c.owner,c.me)
+    let mine = e.author == c.me
+    let active = c.selected == e.id
+    let role = if e.author == c.owner { "Owner" } else if c.board.mods.contains(e.author) { "Moderator" } else { "" }
+    v.row("post${e.id}",ui.Box {gap:12.0,pad:ui.Insets.all(10.0),style:flat(mut v,if active { PANEL } else { BASE },12.0)}) {mut v =>
+        avatar(mut v,Person {name:e.name.clone(),tint:e.name.len()%6},34.0)
+        v.col("body",ui.Box {gap:6.0}) {mut v =>
+            v.row("header",ui.Box.row(10.0)) {mut v =>
+                txt(mut v,cut(e.name,18),15.0,INK,true)
+                txt(mut v,cut(e.author,8),11.0,SOFT)
+                if role != "" { txt(mut v,role,11.0,a,true) }
+                txt(mut v,timestamp(e.time/1000),11.0,MUTED)
+                if p.edited { txt(mut v,"edited",11.0,MUTED) }
+                if p.pin { symbol(mut v,"pin.fill",12.0,a) }
+            }
+            if e.target != "" {
+                let quoted = "Earlier message"
+                for parent in c.board.posts {
+                    if parent.event.id == e.target && !parent.hidden && !c.blocked.contains(parent.event.author) { quoted = cut(parent.event.text,56); break }
+                }
+                txt(mut v,"↳  $quoted",12.0,SOFT)
+            }
+            formatted(mut v,e.text,s.prefs.compact)
+            if active || !p.hearts.is_empty() || !p.likes.is_empty() || !p.fires.is_empty() {
+                v.row("emoji",ui.Box.row(6.0)) {mut v =>
+                    btn(mut v,"heart","♥  ${p.hearts.len()}",act("heart",i),if p.hearts.contains(c.me) { a } else { CARD })
+                    btn(mut v,"like","👍  ${p.likes.len()}",act("like",i),if p.likes.contains(c.me) { a } else { CARD })
+                    btn(mut v,"fire","🔥  ${p.fires.len()}",act("fire",i),if p.fires.contains(c.me) { a } else { CARD })
+                    btn(mut v,"reply","Thread",act("thread",i))
+                }
+            }
+            if active {
+                v.row("actions",ui.Box.row(6.0)) {mut v =>
+                    if mine { btn(mut v,"edit","Edit",act("edit",i)) }
+                    else { btn(mut v,"block","Hide author",act("block",i)) }
+                    if staff { btn(mut v,"pin",if p.pin { "Unpin" } else { "Pin" },act("pin",i)) }
+                    if mine || staff { btn(mut v,"remove","Hide post",act("remove",i),CARD,0xff899c) }
+                    if !mine && c.owner == c.me {
+                        btn(mut v,"mod",if c.board.mods.contains(e.author) { "Demote" } else { "Promote" },act("mod",i))
+                        btn(mut v,"mute",if c.board.muted.contains(e.author) { "Unmute" } else { "Mute" },act("mute",i))
+                    }
+                }
+            }
+        }
+        tool(mut v,"reply","arrowshape.turn.up.left",act("thread",i),BASE,SOFT)
+        tool(mut v,"options","ellipsis",act("options",i),BASE,SOFT)
+    }
+}
+fn club_view(s: State,mut v: ui.View<Msg>) {
+    let o = s.online
+    let c = o.club
+    let a = accent(s)
+    v.row("community",ui.Box {h:.Fill,style:flat(mut v,BASE)}) {mut v =>
+        club_side(s,mut v)
+        v.col("main",ui.Box {h:.Fill,pad:ui.Insets.all(20.0),gap:12.0}) {mut v =>
+            v.row("header",ui.Box {align:.Center,gap:8.0}) {mut v =>
+                txt(mut v,"#  ${cut(o.channel,18)}",19.0,INK,true)
+                if c.thread != "" { btn(mut v,"back","Close thread",act("back")) }
+                v.space()
+                btn(mut v,"pins","Pins",act("pins"),if c.pins { a } else { CARD })
+                btn(mut v,"mentions","Mentions",act("mentions"),if c.mentions { a } else { CARD })
+                input(mut v,"search","Search",s.query,3,.Fixed(160.0))
+                tool(mut v,"refresh","arrow.clockwise",act("reload"))
+            }
+            v.row("access",ui.Box.row(10.0)) {mut v =>
+                if club_admin(c.board,c.owner,c.me) {
+                    btn(mut v,"lock",if c.board.locked.contains(o.channel) { "Unlock" } else { "Lock channel" },act("lock"))
+                }
+                if !c.blocked.is_empty() { btn(mut v,"reset","Show hidden authors",act("reset_blocks")) }
+                txt(mut v,"Encrypted · Signed by device · All invite holders can read",12.0,MUTED)
+            }
+            line(mut v,"line")
+            let matches: Vec<u64> = []
+            let query = lower(s.query.trim())
+            for i in 0..c.board.posts.len() {
+                if club_match(o,c.board.posts[i],query) { matches.push(i) }
+            }
+            v.scroll("feed${o.channel}${c.thread}",ui.Box {h:.Fill,gap:5.0}) {mut v =>
+                if matches.len() > o.limit { btn(mut v,"more","Show earlier activity",act("more")) }
+                if matches.is_empty() {
+                    gap(mut v,"space",28.0)
+                    txt(mut v,if c.ready { "No messages in this view" } else { "Loading your community…" },21.0,INK,true)
+                    prose(mut v,"help","Invite friends with the community code. Use the arrow to start a thread and the three dots for reactions and actions.",15.0,SOFT)
+                }
+                for j in matches.len()-std.num.min(matches.len(),o.limit)..matches.len() { club_item(s,matches[j],mut v) }
+            }
+            if s.note != "" { prose(mut v,"note",s.note,13.0,SOFT) }
+            if c.edit != "" { btn(mut v,"cancel","Cancel edit",act("cancel_edit")) }
+            let hint = if c.thread != "" { "Reply in thread" } else { "Message #${o.channel}" }
+            v.row("write",ui.Box {gap:8.0,align:.Center}) {mut v =>
+                input(mut v,"compose",hint,s.draft,1)
+                btn(mut v,"send",if c.edit != "" { "Save" } else { "Send" },act("submit"),a)
+            }
+            let pending = if o.pending.is_empty() { "" } else { " · ${o.pending.len()} pending" }
+            txt(mut v,"${o.status}$pending",12.0,MUTED)
+        }
+    }
+}
+
+fn community_library(s: State,mut v: ui.View<Msg>) {
+    let a = accent(s)
+    v.col("saved",ui.Box {h:.Fill,align:.Center,justify:.Center,style:flat(mut v,RAIL)}) {mut v =>
+        v.col("box",ui.Box {w:.Fixed(500.0),h:.Fixed(520.0),gap:14.0,pad:ui.Insets.all(24.0),style:flat(mut v,BASE,18.0)}) {mut v =>
+            txt(mut v,"My communities",23.0,INK,true)
+            input(mut v,"display","Display name",s.field)
+            btn(mut v,"latest","Reopen last community",act("last_club"),a)
+            v.scroll("saved",ui.Box {h:.Fill,gap:8.0}) {mut v =>
+                if s.prefs.communities.is_empty() { prose(mut v,"empty","Create or join a community to save it here.",15.0,MUTED) }
+                for i in 0..s.prefs.communities.len() {
+                    let item = s.prefs.communities[i]
+                    btn(mut v,"room$i","${cut(item.title,28)}  ·  ${cut(item.tag,7)}",act("reopen_club",i))
+                }
+            }
+            if s.note != "" { prose(mut v,"note",s.note,13.0,SOFT) }
+            btn(mut v,"back","Back to Pulse Online",act("library"))
+        }
+    }
+}
