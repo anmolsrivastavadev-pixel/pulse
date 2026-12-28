@@ -81,3 +81,15 @@ figure{flex-basis:130px}
 #lobby{padding:12px}.join{padding:25px}
 #delivery{padding-bottom:max(8px,env(safe-area-inset-bottom))}
 }
+#send{white-space:nowrap;flex-shrink:0}
+#draft{flex:1}
+@media(max-width:760px){
+  #people{display:flex;grid-column:1/-1;gap:12px;overflow-x:auto}
+  .person{white-space:nowrap;font-size:12px;padding:0 2px}
+  #room nav button{padding:6px}
+  #hint{font-size:11px}
+}
+@media(max-width:360px){
+  #room .brand{font-size:0;gap:0}
+  #room .actions button{padding:8px}
+}

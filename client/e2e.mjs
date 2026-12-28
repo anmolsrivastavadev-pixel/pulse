@@ -1,4 +1,4 @@
-// Two disposable browser profiles, synthetic media only. Uses live signalling relays.
+// Disposable browser profiles, synthetic media only. Uses live signalling relays.
 import {chromium} from 'playwright'
 import {createServer} from 'node:http'
 import {readFile} from 'node:fs/promises'
@@ -29,8 +29,11 @@ async function remote(p,kind){
   await p.waitForFunction(k=>[...document.querySelectorAll('video')].some(v=>!v.muted&&!v.paused&&v.srcObject?.getTracks().some(t=>t.kind===k&&!t.muted&&t.readyState==='live')&&(k!=='video'||v.videoWidth>0)),kind)
 }
 try{
-  const a=await join(root,'Ada')
-  const link=a.url()
+  const owner=await join(root,'Creator')
+  const link=owner.url()
+  await owner.close()
+  console.log('Room creator exited')
+  const a=await join(link,'Ada')
   assert.match(link,/#([a-f0-9]{64})$/)
   await message(a,'Early hello')
   const b=await join(link,'Ray',true)
@@ -56,6 +59,14 @@ try{
   await a.click('#video');await b.click('#video')
   await Promise.all([remote(a,'video'),remote(b,'video'),remote(a,'audio'),remote(b,'audio')])
   console.log('PASS two-way video with audio')
+  const c=await join(link,'Third')
+  await c.getByText('Early hello').waitFor()
+  await c.waitForFunction(()=>document.querySelector('#status').textContent.includes('3 online'))
+  assert.equal(await c.locator('video').count(),0)
+  await c.click('#video')
+  await Promise.all([a,b,c].map(p=>p.waitForFunction(()=>[...document.querySelectorAll('video')].filter(v=>!v.muted&&!v.paused&&v.videoWidth&&v.srcObject?.getAudioTracks().some(t=>!t.muted)).length===2)))
+  console.log('PASS 3-way video with audio after creator left')
+  await c.close()
   await b.click('#hang');await a.click('#hang')
   await a.close()
   await b.reload()
