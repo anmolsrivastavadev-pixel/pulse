@@ -1,0 +1,77 @@
+name: Pulse desktop release checks
+on:
+  push:
+    branches: [desktop-checks]
+    paths: ['.github/workflows/desktop.yml']
+permissions: {}
+env:
+  BASE: https://github.com/anmolsrivastavadev-pixel/pulse/releases/download/v0.16.0/Pulse-Blood-0.16
+jobs:
+  ubuntu:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - name: Verify Linux archive
+        run: |
+          curl --retry 3 -fsSL "$BASE-Linux-x64.zip" -o linux.zip
+          echo 'b54a0659498fe6e6070eab29e4738b0c0eef1ed4c2a2b5b328a628e716367b4a  linux.zip' | sha256sum --check
+          unzip -q linux.zip
+      - name: Start Linux host and check GTK window
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends xvfb xauth xdotool libgtk-3-0t64
+          cd Pulse-Linux
+          ./pulse-linux &
+          server=$!
+          trap 'kill "$server" || true' EXIT
+          curl -fsS --retry-connrefused --retry 5 http://127.0.0.1:48742/health | grep 'Pulse OK'
+          xvfb-run -a bash -eu -c '
+            ./pulse-chat &
+            pid=$!
+            wid=$(timeout 15 xdotool search --sync --onlyvisible --pid "$pid" --name "^Pulse$" | head -1)
+            test -n "$wid"
+            xdotool getwindowname "$wid"
+            sleep 4
+            kill -0 "$pid"
+            kill "$pid"
+          '
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 6
+    steps:
+      - name: Verify Windows archive
+        run: |
+          Invoke-WebRequest -Uri "$env:BASE-Windows-x64.zip" -OutFile windows.zip
+          if ((Get-FileHash windows.zip).Hash -ne 'ec94dc7eeaa73f38166d466f514b3d79bcd2e6099ed4dbe7a153f9ee3a05b5f6') { throw 'Archive checksum mismatch' }
+          Expand-Archive windows.zip -DestinationPath .
+      - name: Start Windows host and check native call buttons
+        shell: powershell
+        run: |
+          Set-Location Pulse-Windows
+          Add-Type -AssemblyName UIAutomationClient
+          Add-Type -AssemblyName UIAutomationTypes
+          $server = Start-Process .\PulseHost.exe -PassThru
+          $client = Start-Process .\PulseChat.exe -PassThru
+          try {
+            Start-Sleep -Seconds 5
+            $server.Refresh()
+            $client.Refresh()
+            if ($client.HasExited) { throw "Client exited $($client.ExitCode)" }
+            if ($server.HasExited) { throw "Host exited $($server.ExitCode)" }
+            $reply = Invoke-WebRequest -UseBasicParsing http://127.0.0.1:48742/health
+            if ($reply.Content -notmatch 'Pulse OK') { throw 'Host health check failed' }
+            Write-Output 'Host ready'
+            $root = [System.Windows.Automation.AutomationElement]::RootElement
+            $filter = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ProcessIdProperty, $client.Id)
+            $windows = $root.FindAll([System.Windows.Automation.TreeScope]::Children, $filter)
+            $labels = foreach ($window in $windows) {
+              $window.Current.Name
+              foreach ($element in $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) { $element.Current.Name }
+            }
+            foreach ($label in 'Pulse','Connect','Group call','Mic on','Video on') {
+              if ($labels -notcontains $label) { throw "Missing control $label" }
+              Write-Output "Found $label"
+            }
+          } finally {
+            Stop-Process -Id $client.Id,$server.Id -ErrorAction SilentlyContinue
+          }
