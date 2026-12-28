@@ -9,7 +9,9 @@ export async function keys(secret) {
   const address = hex(new Uint8Array(await crypto.subtle.deriveBits(plan('room-id'),base,256)))
   const local = await crypto.subtle.deriveKey(plan('archive'),base,{name:'AES-GCM',length:256},false,['encrypt','decrypt'])
   const password = hex(new Uint8Array(await crypto.subtle.deriveBits(plan('signalling'),base,256)))
-  return {address, local, password}
+  const cloud = await crypto.subtle.deriveKey(plan('history-v2'),base,{name:'AES-GCM',length:256},false,['encrypt','decrypt'])
+  const access = hex(new Uint8Array(await crypto.subtle.deriveBits(plan('history-access-v2'),base,256)))
+  return {address, local, password, cloud, access}
 }
 
 export async function seal(local, history) {

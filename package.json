@@ -6,7 +6,8 @@
  "scripts": {
   "build": "node client/build.mjs",
   "test": "node --test client/test.mjs",
-  "e2e": "node client/e2e.mjs"
+  "e2e": "node client/e2e.mjs",
+  "test:history": "node client/history.e2e.mjs"
  },
  "dependencies": {
   "trystero": "0.27.0"

@@ -13,14 +13,16 @@ test('archive authenticates, changes nonce and is scoped to one link',async()=>{
   modified[modified.length-1]^=1
   await assert.rejects(openArchive(a.local,modified.toString('base64')))
 })
-test('Blood WebAssembly merges at most 100 unique posts in order',async()=>{
+test('Blood WebAssembly keeps older posts while merging batches in order',async()=>{
   const merge=await reducer(await readFile('docs/core.wasm'))
   const data=Array.from({length:100},(_,i)=>({name:'T',id:hex(random(16)),body:'🌻',time:101-i,channel:'random'}))
   const items=merge([],data)
   assert.equal(items.length,100)
   assert.deepEqual(merge(items,data),items)
   assert.equal(items[0].time,2)
-  assert.equal(merge(items,[{...data[0],id:hex(random(16)),time:102}])[0].time,3)
+  const next=merge(items,[{...data[0],id:hex(random(16)),time:102}])
+  assert.equal(next.length,101)
+  assert.equal(next[0].time,2)
   assert.throws(()=>merge([],['not a post']))
   assert.deepEqual(merge([],[{...data[0],channel:'unknown'}]),[])
 })

@@ -1,5 +1,6 @@
 import {joinRoom} from 'trystero'
 import {keys,hex,random,seal,openArchive,reducer} from './storage.js'
+import {historySync} from './history.js'
 import {calls} from './calls.js'
 
 const $=id=>document.getElementById(id)
@@ -53,15 +54,21 @@ async function init(){
 init().catch(()=>$('issue').textContent='Could not load Pulse. Check your connection and reload in a current browser.')
 
 async function enter(name,k,core){
-  const peers=new Map(), cache='pulse:v1:'+k.address
+  const peers=new Map(), cache='pulse:v2:'+k.address
+  let legacy=[],syncState={reading:true}
+  const cloud=historySync(k,merge,state=>{syncState=state;delivery()},notify)
   let messages=[], channel='general', storeQueue=Promise.resolve(), shutting=false
   let storageError=false
   try{
     const raw=localStorage.getItem(cache)
-    if(raw)messages=core([],await openArchive(k.local,raw))
+    const old=localStorage.getItem('pulse:v1:'+k.address)
+    if(old && !localStorage.getItem('pulse:migrated:'+k.address)){
+      legacy=core([],await openArchive(k.local,old))
+    }
+    messages=core(legacy,raw?await openArchive(k.local,raw):[])
   }catch{storageError=true}
   const room=joinRoom({
-    appId:'pulse-friends-v1',password:k.password,identity:'none',maxUsers:8,maxReceiveBytes:1048576,
+    appId:'pulse-friends-v1',password:k.password,identity:'none',maxReceiveBytes:1048576,
     relayConfig:{urls:['wss://no.str.cr','wss://nostr-01.yakihonne.com','wss://relay.primal.net','wss://relay.ditto.pub','wss://relay.nostr.net'],redundancy:5}
   },k.address)
   const presence=room.makeAction('presence'), chat=room.makeAction('chat')
@@ -79,8 +86,20 @@ async function enter(name,k,core){
     for(const p of peers.values())$('people').append(node('div',p.name+(p.calling?' · call':''),'person'))
     $('count').textContent='Online · '+count
     $('status').textContent=(peers.size?count+' online':'Just you')+(inCall?' · '+inCall+' in call':'')
-    $('delivery').textContent=storageError?'Browser storage unavailable. Keep this tab open.':
-      peers.size?'Connected · Only people with this invite can join':'Saved on this device · Syncs when a friend connects'
+    delivery()
+  }
+  function delivery(){
+    const {pending,reading,readFailed,writeFailed,volatile,next}=syncState
+    $('older').hidden=!next
+    $('older').disabled=reading
+    $('refresh').disabled=reading
+    $('delivery').textContent=writeFailed?'Waiting to save '+pending+(volatile?' · Keep this tab open':' · Retrying automatically'):
+      pending?(volatile?'Keep this tab open · ':'')+'Saving '+pending+' encrypted message'+(pending===1?'':'s')+'…':
+      readFailed?'History unavailable · Retrying automatically':
+      reading?'Loading encrypted history…':storageError?'Cloud connected · Local cache unavailable':'Encrypted history synced'
+    if(!pending&&!writeFailed&&!reading&&legacy.length){
+      try{localStorage.setItem('pulse:migrated:'+k.address,'yes');legacy=[]}catch{}
+    }
   }
   function render(force=false){
     const feed=$('feed')
@@ -100,25 +119,28 @@ async function enter(name,k,core){
     feed.replaceChildren(...rows)
     if(follow)feed.scrollTop=feed.scrollHeight
   }
-  function merge(incoming,own=false){
+  function merge(incoming,own=false,older=false){
     if(!Array.isArray(incoming)||!incoming.length||incoming.length>100)return false
-    let next
-    try{next=core(messages,incoming)}catch{return false}
+    let batch
+    try{batch=core([],incoming)}catch{return false}
     const ids=new Set(messages.map(p=>p.id))
-    const added=next.filter(p=>!ids.has(p.id))
+    const added=batch.filter(p=>!ids.has(p.id))
     if(!added.length)return false
-    messages=next
+    const feed=$('feed')
+    messages=messages.concat(added).sort((a,b)=>a.time-b.time||a.id.localeCompare(b.id))
+    const recent=messages.slice(-100)
     storeQueue=storeQueue.then(async()=>{
-      if(!storageError)localStorage.setItem(cache,await seal(k.local,next))
+      if(!storageError)localStorage.setItem(cache,await seal(k.local,recent))
     }).catch(()=>{storageError=true;update()})
     for(const el of nav)if(el.dataset.room!==channel&&added.some(p=>p.channel===el.dataset.room))el.classList.add('unread')
     render(own)
+    if(older)feed.scrollTop=0
     return true
   }
   room.onPeerJoin(({peerId})=>{
     peers.set(peerId,{name:'Connecting…'})
     update();announce(peerId)
-    if(messages.length)send(chat,messages,peerId)
+    if(messages.length)send(chat,messages.slice(-100),peerId)
   })
   room.onPeerLeave(({peerId})=>{peers.delete(peerId);call.sync(peerId);update()})
   presence.onMessage((data,{peerId})=>{
@@ -128,19 +150,22 @@ async function enter(name,k,core){
   })
   chat.onMessage(batch=>merge(batch))
   room.onError(({code})=>{
-    if(code==='room-full')notify('This room is full. Start another room for up to eight people.')
     if(code==='peer-connect-failed')notify('Direct connection failed. Try another network or mobile data.')
     if(code==='identity-failed')notify('Unable to establish your identity. Reopen the invite.')
   })
   await room.ready
   $('lobby').hidden=true;$('room').hidden=false
   update();render(true)
+  $('older').onclick=()=>cloud.pull(true)
+  $('refresh').onclick=()=>cloud.retry()
+  cloud.start(legacy)
   $('composer').onsubmit=e=>{
     e.preventDefault()
     const body=$('draft').value.trim()
     if(!body)return
     const post={name,id:hex(random(16)),channel,time:Date.now(),body}
     if(!merge([post],true)){notify('Could not save this message. Check your clock and try again.');return}
+    cloud.enqueue([post])
     if(peers.size)send(chat,[post])
     $('draft').value='';$('draft').focus()
   }
@@ -162,7 +187,7 @@ async function enter(name,k,core){
   $('done').onclick=()=>$('manual').close()
   function close(){
     if(shutting)return
-    shutting=true;call.stop();room.leave().catch(()=>{})
+    shutting=true;cloud.stop();call.stop();room.leave().catch(()=>{})
   }
   $('exit').onclick=()=>{close();location.replace(location.pathname)}
   window.addEventListener('pagehide',close)

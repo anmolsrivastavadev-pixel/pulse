@@ -93,3 +93,7 @@ figure{flex-basis:130px}
   #room .brand{font-size:0;gap:0}
   #room .actions button{padding:8px}
 }
+#hint{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#hint span{margin-right:auto}
+#room #hint button{font-size:12px;padding:5px 10px}
+@media(max-width:760px){#hint span{display:none}}
