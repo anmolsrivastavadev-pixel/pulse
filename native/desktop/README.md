@@ -1,6 +1,6 @@
 # Pulse Blood desktop preview · 0.16.0
 
-The Windows and Linux x64 archives contain a chat window and an optional private host. The binaries were cross-compiled on a Mac. Target operating system validation is still needed. Linux requires GTK 3, glibc 2.34+ and /usr/bin/curl. Windows uses the system curl at C:/Windows/System32/curl.exe.
+The Windows and Linux x64 archives contain a chat window and an optional private host. The binaries were cross-compiled on a Mac. The released archives passed [startup checks on Windows Server 2025 and Ubuntu 24.04](https://github.com/anmolsrivastavadev-pixel/pulse/actions/runs/52410172690). These checks cover the windows and local host health. Camera, microphone and speaker operation remain unverified on both platforms. Linux requires GTK 3, glibc 2.34+ and /usr/bin/curl. Windows uses the system curl at C:/Windows/System32/curl.exe.
 
 ## Join a community over the internet
 

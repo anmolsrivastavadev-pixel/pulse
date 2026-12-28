@@ -89,7 +89,7 @@ blood build -o Pulse
 ```
 
 - [Mac and server guide](native/pulse/README.md) and [operator guide](native/pulse/OPERATIONS.md)
-- [Windows and Linux clients](native/desktop) and [portable server build](native/host). Both x64 builds need testing on their target systems.
+- [Windows and Linux clients](native/desktop) and [portable server build](native/host). Both x64 builds passed [startup checks on Windows and Ubuntu](https://github.com/anmolsrivastavadev-pixel/pulse/actions/runs/52410172690). Audio and video devices still need testing.
 - [Android and iOS previews](native/mobile) support native community chat and group calls. **Web call** opens Pulse Web separately.
 - [Web edition source and archive service](https://github.com/anmolsrivastavadev-pixel/pulse/tree/web-compat) live separately on the `web-compat` branch. GitHub Pages publishes that branch to keep old links working. That edition uses JavaScript.
 
