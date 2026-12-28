@@ -1,30 +1,5 @@
 namespace pulse
 
-// Frames live in a bounded memory-only queue. The message database never sees them.
-@derive(std.Json)
-pub struct Chunk { id: u64, user: u64, room: u64, epoch: u64, time: u64, kind: str, data: str, audio: str = "" }
-pub struct Relay { next: u64 = 1, chunks: Vec<Chunk> = [] }
-fn relay(mut live: Relay, q: Request, mut res: Response) {
-    let now = res.now
-    let me = res.me
-    live.chunks.retain { x => x.time + 2 >= now }
-    if res.secondary || me == 0 || q.voice == 0 || q.op != "poll" || member(res.world,me).talking != q.voice { return }
-    let sound = q.extra.len() > 0 && q.extra.len() <= FRAME*12 && q.extra.len()%(FRAME*2) == 0 && std.enc.is_lower_hex(q.extra)
-    if (q.media.len() > 0 || sound) && q.media.len() <= 393216 && (q.media == "" || std.enc.is_lower_hex(q.media)) &&
-        ((q.kind == "voice" && q.media.len() <= FRAME*12 && q.media.len()%(FRAME*2) == 0) || q.kind == "camera" || q.kind == "screen") {
-        live.chunks.push(Chunk {id: live.next,user: me,room: q.voice,epoch: q.epoch,time: now,kind: q.kind.clone(),audio: if sound && q.kind != "voice" { q.extra.clone() } else { "" },data: q.media.clone()})
-        live.next += 1
-    }
-    if live.chunks.len() > 96 { live.chunks = live.chunks.slice(live.chunks.len()-96,live.chunks.len()) }
-    let budget: u64 = 0
-    for x in live.chunks {
-        if x.id > q.cursor && x.room == q.voice && x.user != me && member(res.world,x.user).talking == q.voice {
-            if budget + (x.data.len()+x.audio.len()) > 1800000 { break }
-            res.frames.push(x.clone())
-            budget += (x.data.len()+x.audio.len())
-        }
-    }
-}
 struct Player {
     speaker: Voice = Voice {}, video: Screen = Screen {}
     user: u64 = 0, epoch: u64 = 0, last: u64 = 0
@@ -32,7 +7,7 @@ struct Player {
 struct Devices {
     overlay: Screen = Screen {}, scanned: u64 = 0, echo: Echo = Echo {}, mic: Voice = Voice {}, capture: Capture = Capture {}
     watch: Socket = .Dead, last_signal: u64 = 0, last_sync: u64 = 0, epoch: u64 = 0
-    first: Player = Player {}, second: Player = Player {}, third: Player = Player {}
+    players: Vec<Player> = []
 }
 fn drop_player(mut p: Player) needs {AV,AQ} {
     voice_stop(mut p.speaker)
@@ -43,7 +18,7 @@ fn shutdown(move devices: Devices) needs {AV,AQ,std.sys.Net} {
     close_video(mut devices.overlay)
     voice_stop(mut devices.mic)
     video_stop(mut devices.capture)
-    drop_player(mut devices.first); drop_player(mut devices.second); drop_player(mut devices.third)
+    for i in 0..devices.players.len() { drop_player(mut devices.players[i]) }
     stop_socket(move devices.watch)
 }
 fn push_frame(mut p: Player,x: Chunk) needs {AV,AQ,std.Unsafe} {
@@ -66,7 +41,7 @@ fn flush(mut p: Player,now: u64) needs {AV,AQ} {
 }
 fn pump(mut s: State,mut d: Devices) needs {AV,AQ,std.Unsafe,std.sys.Net,std.sys.Clock,std.sys.Random} {
     let data = std.bytes.Bytes.new()
-    if s.mode != "" { voice_read(d.mic,mut data) }
+    if !s.muted && s.mode != "" { voice_read(d.mic,mut data) }
     let sound = cancel_echo(d.echo,data.view_of())
     let video = s.mode == "screen" || s.mode == "camera"
     let q = Request {kind: s.mode.clone(),cursor: s.cursor,epoch: d.epoch}
@@ -86,18 +61,31 @@ fn pump(mut s: State,mut d: Devices) needs {AV,AQ,std.Unsafe,std.sys.Net,std.sys
     for x in s.data.frames {
         s.cursor = x.id
         if s.mode != "" { remember_echo(mut d.echo,std.enc.hex_decode_vec(if x.kind == "voice" { x.data.clone() } else { x.audio.clone() }) ?? []) }
-        if x.user == d.first.user { push_frame(mut d.first,x) }
-        else if x.user == d.second.user { push_frame(mut d.second,x) }
-        else if x.user == d.third.user { push_frame(mut d.third,x) }
-        else if d.first.user == 0 { push_frame(mut d.first,x) }
-        else if d.second.user == 0 { push_frame(mut d.second,x) }
-        else if d.third.user == 0 { push_frame(mut d.third,x) }
+        let index = speaker_slot(mut d.players,x.user)
+        push_frame(mut d.players[index],x)
     }
-    flush(mut d.first,s.data.now); flush(mut d.second,s.data.now); flush(mut d.third,s.data.now)
+    for i in 0..d.players.len() { flush(mut d.players[i],s.data.now) }
+    d.players.retain { speaker => speaker.user != 0 }
+}
+fn speaker_slot(mut players: Vec<Player>,user: u64) -> u64 {
+    for i in 0..players.len() { if players[i].user == user { return i } }
+    players.push(Player {})
+    players.len()-1
+}
+test "a call routes more than eight distinct speakers and reuses their audio streams" {
+    let players: Vec<Player> = []
+    for id in 1..17u64 {
+        let i = speaker_slot(mut players,id)
+        players[i].user = id
+    }
+    assert players.len() == 16
+    for id in 1..17u64 { assert speaker_slot(mut players,id) == id-1 }
+    assert players.len() == 16
 }
 fn device_event(mut s: State,mut d: Devices,move m: Msg,mut c: ui.Cmds<Msg>) needs {ui.desktop.CredentialHost,AV,AQ,std.Unsafe,std.sys.Process,ui.desktop.Host,std.sys.Net,std.sys.Clock,std.sys.Fs,std.sys.Random} {
     let prev = s.voice
     let mode = s.mode.clone()
+    let muted = s.muted
     if m is .Tick && s.voice != 0 {
         pump(mut s,mut d)
         c.after(std.time.millis(if s.voice == 0 { 700 } else { 55 }),.Tick)
@@ -114,7 +102,7 @@ fn device_event(mut s: State,mut d: Devices,move m: Msg,mut c: ui.Cmds<Msg>) nee
     if s.voice == 0 && s.mode != "" { s.mode = "" }
     if prev != s.voice {
         shutdown(move d); d = Devices {}
-        s.mode = ""; s.cursor = 0
+        s.mode = ""; s.muted = true; s.cursor = 0
         if s.data.me != 0 { let _ = sync(mut s,Request {}) }
     } else if s.mode != mode {
         d.echo = Echo {}
@@ -125,16 +113,20 @@ fn device_event(mut s: State,mut d: Devices,move m: Msg,mut c: ui.Cmds<Msg>) nee
             if s.mode != "voice" {
                 if !video_setup(mut d.capture,s.mode == "screen") {
                     video_stop(mut d.capture)
-                    s.mode = ""; s.note = "Capture unavailable. Check device permissions."
+                    s.mode = ""; s.muted = true; s.note = "Capture unavailable. Check device permissions."
                     return
                 }
                 d.capture.started = millis_now()
             }
-            if !voice_start(mut d.mic,true) {
-                video_stop(mut d.capture)
-                s.mode = ""
-                s.note = "Microphone unavailable. Check macOS permissions."
-            }
+        }
+    }
+    if s.mode == "" { s.muted = true }
+    if s.muted != muted || s.mode != mode {
+        if s.muted { voice_stop(mut d.mic) }
+        else if !voice_start(mut d.mic,true) {
+            s.muted = true
+            if s.mode == "voice" { s.mode = "" }
+            s.note = "Microphone unavailable. Check macOS permissions."
         }
     }
 }

@@ -1,0 +1,141 @@
+namespace pulse
+
+fn room_event(mut s: State,mut job: Job,move m: Msg,mut c: ui.Cmds<Msg>) needs {std.sys.Process,std.sys.Threads,std.sys.Env,std.sys.Clock,std.sys.Fs,std.sys.Random,ui.desktop.CredentialHost,ui.desktop.Host} {
+    match move m {
+        .Field(t) => s.field = move t
+        .Draft(t) => s.draft = move t
+        .Search(t) => s.query = move t
+        .CloudTick => s.online.scheduled = false
+        .Tick => s.timer = false
+        .Second(_) => ()
+        .Action {op,id} => {
+            if op == "close" {
+                if !(job is .Idle) { s.note = "Finishing the current sync. Try again shortly."; return }
+                s.online = Online {}
+                reset_room(mut s)
+                return
+            }
+            if s.online.secret == "" {
+                if op == "submit" { online_open(mut s,"saved_link") }
+                if op == "favorite" || op == "saved_link" || op == "paste_link" || op == "create_link" { online_open(mut s,op) }
+            } else {
+                if op == "submit" { online_send(mut s) }
+                if op == "save_room" {
+                    s.note = if remember_link(s.online.secret) { "Favorite invite saved in Keychain." } else { "Cannot save to Keychain." }
+                }
+                if op == "cancel_quote" { s.online.quote = "" }
+                if op == "quote" && id < s.online.list.len() {
+                    let p = s.online.list[id]
+                    s.online.quote = "${p.name} · ${cut(p.body,90)}"
+                }
+                if op == "reload" { s.online.due = 0; s.note = "" }
+                if op == "older" {
+                    s.online.limit += 64
+                    begin_transfer(mut s.online,mut job,"older")
+                }
+                if op == "copy_link" {
+                    let link = "$INVITE_PREFIX${s.online.secret}"
+                    s.note = if pipe_job("/","/usr/bin/pbcopy",[],link) { "Invite copied. Share privately and keep a copy to return." } else { "Could not copy invite." }
+                }
+                if op == "switch_channel" {
+                    if s.draft != "" { s.note = "Send or clear your draft before switching channels." }
+                    else {
+                        s.online.channel = if id == 1 { "games" } else if id == 2 { "random" } else { "general" }
+                        s.note = ""; s.query = ""; s.online.limit = 7; s.online.quote = ""
+                    }
+                }
+            }
+        }
+    }
+    if s.online.secret == "" { return }
+    online_tick(mut s,mut job)
+    if !s.online.scheduled {
+        s.online.scheduled = true
+        c.after(std.time.millis(if job is .Idle { 600 } else { 120 }),.CloudTick)
+    }
+}
+
+fn online_view(s: State,mut v: ui.View<Msg>) {
+    let a = accent(s)
+    let o = s.online
+    if o.secret == "" {
+        v.col("home",ui.Box {h:.Fill,align:.Center,justify:.Center,style:flat(mut v,RAIL)}) {mut v =>
+            v.col("join",ui.Box {w:.Fixed(470.0),gap:16.0,pad:ui.Insets.all(34.0),style:flat(mut v,BASE,20.0)}) {mut v =>
+                v.row("brand",ui.Box.row(12.0)) {mut v => brand(mut v,a,1.0); txt(mut v,"Pulse Online",24.0,INK,true) }
+                prose(mut v,"why","Join an encrypted text room. Anyone with your full invite can read its history. Names are unverified.",15.0,SOFT)
+                input(mut v,"display","Display name",s.field)
+                btn(mut v,"saved","Open my saved room",act("saved_link"),a)
+                btn(mut v,"favorite","Open Keychain favorite",act("favorite"))
+                v.row("choices",ui.Box.row(12.0)) {mut v =>
+                    btn(mut v,"join","Paste invite",act("paste_link"))
+                    btn(mut v,"new","Create room",act("create_link"))
+                }
+                if s.note != "" { prose(mut v,"note",s.note,13.0,0xff819b) }
+                prose(mut v,"tip","Copy a complete Pulse link before choosing Paste invite. Save the link after creating a room.",13.0,MUTED)
+                btn(mut v,"back","Back to profiles",act("close"),PANEL,SOFT)
+            }
+        }
+        return
+    }
+    v.row("online",ui.Box {h:.Fill,style:flat(mut v,BASE)}) {mut v =>
+        v.col("side",ui.Box {w:.Fixed(244.0),h:.Fill,pad:ui.Insets.all(20.0),gap:14.0,style:flat(mut v,RAIL)}) {mut v =>
+            v.row("title",ui.Box.row(10.0)) {mut v => brand(mut v,a,0.8);txt(mut v,"Pulse",24.0,INK,true) }
+            btn(mut v,"copy","Copy invite link",act("copy_link"),a)
+            btn(mut v,"save","Save favorite",act("save_room"))
+            txt(mut v,"ONLINE CHANNELS",11.0,MUTED,true)
+            entry(mut v,"gen","general","number",act("switch_channel",0),o.channel=="general",a)
+            entry(mut v,"games","games","number",act("switch_channel",1),o.channel=="games",a)
+            entry(mut v,"rnd","random","number",act("switch_channel",2),o.channel=="random",a)
+            v.space()
+            prose(mut v,"about","Encrypted text · Syncs every 10 seconds while open. Keep your invite private.",13.0,MUTED)
+            txt(mut v,cut(o.name,22),16.0,INK,true)
+            btn(mut v,"exit","Leave room",act("close"))
+        }
+        v.col("chat",ui.Box {h:.Fill,gap:14.0,pad:ui.Insets.all(22.0)}) {mut v =>
+            v.row("header",ui.Box {gap:10.0,align:.Center}) {mut v =>
+                txt(mut v,"#  ${o.channel}",20.0,INK,true)
+                v.space()
+                input(mut v,"filter","Search loaded messages",s.query,3,.Fixed(210.0))
+                btn(mut v,"refresh","Refresh",act("reload"))
+            }
+            line(mut v,"line")
+            let matches: Vec<u64> = []
+            for i in 0..o.list.len() {
+                let p = o.list[i]
+                if p.channel == o.channel && (s.query == "" || lower(p.body).contains(lower(s.query)) || lower(p.name).contains(lower(s.query))) { matches.push(i) }
+            }
+            v.scroll("list${o.channel}",ui.Box {h:.Fill,gap:16.0}) {mut v =>
+                if o.older != "" || matches.len() > o.limit { btn(mut v,"older","Load older messages",act("older")) }
+                if matches.is_empty() { prose(mut v,"empty","No messages here yet. Search other channels or send the first message.",15.0,MUTED) }
+                let n = matches.len()-std.num.min(matches.len(),o.limit)
+                for i in n..matches.len() {
+                    let p = o.list[matches[i]]
+                    v.row("post${p.id}",ui.Box {gap:12.0,pad:ui.Insets.xy(2.0,8.0)}) {mut v =>
+                        avatar(mut v,Person {name:p.name.clone(),tint:p.name.len()%6},36.0)
+                        v.col("text",ui.Box {gap:5.0}) {mut v =>
+                            v.row("author",ui.Box.row(12.0)) {mut v =>
+                                txt(mut v,cut(p.name,24),15.0,INK,true)
+                                txt(mut v,timestamp(p.time/1000),12.0,MUTED)
+                                tool(mut v,"quote","arrowshape.turn.up.left",act("quote",matches[i]),BASE,MUTED)
+                            }
+                            formatted(mut v,p.body,false)
+                        }
+                    }
+                }
+            }
+            if s.note != "" { prose(mut v,"notice",s.note,13.0,SOFT) }
+            if o.quote != "" {
+                v.row("quoted",ui.Box.row(8.0)) {mut v =>
+                    txt(mut v,cut(o.quote,48),13.0,SOFT)
+                    tool(mut v,"cancel","xmark",act("cancel_quote"))
+                }
+            }
+            v.row("compose",ui.Box {gap:8.0,align:.Center}) {mut v =>
+                input(mut v,"draft","Message #${o.channel}",s.draft,1)
+                btn(mut v,"send","Send",act("submit"),a)
+            }
+            let tail = if o.pending.is_empty() { "" } else { " · ${o.pending.len()} pending" }
+            txt(mut v,"${o.status}$tail",12.0,MUTED)
+        }
+    }
+}

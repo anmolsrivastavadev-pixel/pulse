@@ -53,13 +53,19 @@ fn chat_step(mut c: Client,event: u64,secret: str,input: str) -> bool needs {std
     let w = answer.world
     let r = room_at(w,answer.room)
     c.title = "Pulse    /    ${title(w,r,answer.me)}"
+    if r.required != "" { c.title = "${c.title}    ·    Role ${r.required}" }
     c.note = "${member(w,answer.me).name}    ·    ${w.rooms.len()} conversations    ·    ${c.addr}"
     let lines: Vec<str> = []
     for i in 0..w.posts.len() {
         let p = w.posts[i]
         if i+15 < w.posts.len() { continue }
         let body = if r.seal != "" { "Encrypted message" } else { cut(p.body,120) }
-        lines.push("${member(w,p.author).name}    $body")
+        let marks = ""
+        if p.hearts.len() > 0 { marks = "$marks  ♥ ${p.hearts.len()}" }
+        if p.likes.len() > 0 { marks = "$marks  👍 ${p.likes.len()}" }
+        if p.fires.len() > 0 { marks = "$marks  🔥 ${p.fires.len()}" }
+        if p.laughs.len() > 0 { marks = "$marks  😂 ${p.laughs.len()}" }
+        lines.push("${member(w,p.author).name}    $body$marks")
     }
     c.log = if lines.is_empty() { "No messages yet." } else { std.text.join(lines,"\r\n\r\n") }
     c.snapshot = move answer

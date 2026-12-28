@@ -13,7 +13,7 @@ fn swatches(mut v: ui.View<Msg>,k: str,id: u64) {
 fn panel(s: State,r: Room,g: Space,mut v: ui.View<Msg>) {
     let a = accent(s)
     let heading = match s.page {
-        "sealed" => "Private messages", "category" => "Channel category", "filter" => "Blocked phrase", "devices" => "Linked devices", "manage" => "Moderation", "thread" => "Start a thread", "channel" => "New channel", "create" => "Create a server", "join" => "Join a server",
+        "grant" => "Toggle channel role", "sealed" => "Private messages", "category" => "Channel category", "filter" => "Blocked phrase", "devices" => "Linked devices", "manage" => "Moderation", "thread" => "Start a thread", "channel" => "New channel", "create" => "Create a server", "join" => "Join a server",
         "profile" => "Your profile", "invite" => "Invite people", "friends" => "Friends",
         "directory" => "New message", "person" => "Member profile", _ => "Pulse"
     }
@@ -85,6 +85,7 @@ fn panel(s: State,r: Room,g: Space,mut v: ui.View<Msg>) {
                         if g.owner == s.data.me && g.members.contains(p.id) {
                             if g.id > 1 { btn(mut v,"ban","Ban and rotate invite",act("ban",p.id),CARD,0xff8d98) }
                             if g.id > 1 { btn(mut v,"remove","Remove member and rotate invite",act("kick",p.id),CARD,0xff8d98) }
+                            btn(mut v,"grant","Manage channel roles",act("grant",p.id))
                             btn(mut v,"role",if admin(g,p.id) { "Remove moderator role" } else { "Make moderator" },act("role",p.id))
                         }
                         if r.space == 0 && !r.people.contains(p.id) { btn(mut v,"group","Create group with this chat",act("group",p.id)) }
@@ -125,9 +126,19 @@ fn panel(s: State,r: Room,g: Space,mut v: ui.View<Msg>) {
                         btn(mut v,"new","Create a server",act("create"),a)
                     }
                     _ => {
-                        let text = if s.page == "category" { "Category · leave blank to clear" } else if s.page == "filter" { "One phrase per server · leave blank to disable" } else if s.page == "join" { "Invite code" } else if s.page == "thread" { "Thread name" } else if s.page == "channel" { "Channel name" } else { "Server name" }
+                        if s.page == "grant" {
+                            let list = ""
+                            for x in g.grants { if x.user == s.focus { list = "$list  ${x.label}" } }
+                            if list == "" { list = "  None" }
+                            prose(mut v,"grantInfo","Assigned roles ·$list\nEnter an existing role to revoke it, or a new role to give access.",14.0,SOFT)
+                        }
+                        let text = if s.page == "grant" { "Role name" } else if s.page == "category" { "Category · leave blank to clear" } else if s.page == "filter" { "One phrase per server · leave blank to disable" } else if s.page == "join" { "Invite code" } else if s.page == "thread" { "Thread name" } else if s.page == "channel" { "Channel name" } else { "Server name" }
                         txt(mut v,text,15.0,SOFT,true)
                         input(mut v,"value",text,s.field)
+                        if s.page == "channel" && g.owner == s.data.me {
+                            input(mut v,"role","Optional required role",s.second,2)
+                            prose(mut v,"access","Leave blank for everyone. A role limits access to assigned members and moderators. Manage roles from a member’s profile.",14.0,SOFT)
+                        }
                         btn(mut v,"next",heading,act("submit"),a)
                     }
                 }

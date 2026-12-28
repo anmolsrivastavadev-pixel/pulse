@@ -1,0 +1,29 @@
+namespace pulse
+
+// Public synthetic Web Crypto fixture from the v0.12 wire format.
+test "Blood reads an existing encrypted browser record" {
+    let digits = "0123456789abcdef"
+    let secret = "$digits$digits$digits$digits"
+    let row = Envelope {id:"cccccccccccccccccccccccccccccccc",box:"q8vlDJDN/z07LU1klWfmRIcDUlXM67k4mdP8lr7leOPwMrPnVzAJ+ll1klIXhetV5BszD8KgPUdO6hJ3EplXMXRrc1HvsiCglwM7o3aVKvDFkj8LM3VKr8uYGv5LcQubfh2ygyKjJZ6GryF5ufJbv5l6D+aXTUAth+MNMyqBZ/vbfbHSpx9ZslU0EaDYzjIeT6RQ5XuYnY1HSS4="}
+    let .Some(p) = read_letter(secret,row) else { assert false; return }
+    assert p.body == "Interoperability 🌻"
+    let buf = std.enc.base64_decode_vec(row.box,.Standard) ?? []
+    let .Some(again) = seal_letter(secret,p,buf[0..12]) else { assert false; return }
+    assert again.box == row.box
+}
+
+test "optional live archive round trip in a new disposable room" {
+    provide {std.sys.Host} {
+        if (std.sys.Env.var("PULSE_ARCHIVE_TEST") ?? "") != "1" { return }
+        let secret = std.enc.hex_str(std.sys.Random.bytes(32) ?? [])
+        let p = Letter {id:std.enc.hex_str(std.sys.Random.bytes(16) ?? []),name:"Test",channel:"general",time:seconds()*1000,body:"Disposable archive test"}
+        let .Some(row) = seal_letter(secret,p,std.sys.Random.bytes(12) ?? []) else { assert false; return }
+        let receipt = history_post(secret,std.json.encode(Batch {op:"append",rows:[row.clone()]}))
+        assert (std.json.decode<Receipt>(receipt) ?? Receipt {saved:0}).saved == 1
+        let raw = history_post(secret,std.json.encode(Fetch {}))
+        let .Some(page) = parse_history(raw) else { assert false; return }
+        assert page.rows.len() == 1 && page.next is .None
+        let .Some(saved) = read_letter(secret,page.rows[0]) else { assert false; return }
+        assert saved.id == p.id && saved.body == p.body
+    }
+}

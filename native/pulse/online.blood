@@ -1,0 +1,176 @@
+namespace pulse
+
+struct Online {
+    name: str = "", secret: str = "", channel: str = "general"
+    list: Vec<Letter> = [], older: str = "", newest: str = "", busy: str = ""
+    pending: Vec<Envelope> = [], due: u64 = 0, status: str = ""
+    limit: u64 = 7, scheduled: bool = false, quote: str = "", cached: str = ""
+}
+struct Transfer { secret: str, payload: str }
+enum Job { Idle, Running(std.sys.Thread<str>) }
+fn finish_job(move j: Job) {
+    match move j { .Idle => (), .Running(t) => { let _ = std.sys.Thread.join(move t) } }
+}
+fn do_transfer(move q: Transfer) -> str needs {std.sys.Process} { history_post(q.secret,q.payload) }
+fn begin_transfer(mut o: Online,mut j: Job,kind: str) needs {std.sys.Threads,std.sys.Process} {
+    if o.secret == "" || !(j is .Idle) || kind == "older" && o.older == "" { return }
+    let data = if kind == "send" { std.json.encode(Batch {op:"append",rows:[o.pending[0].clone()]}) }
+        else { std.json.encode(Fetch {before: if kind == "older" { o.older.clone() } else { "0" }}) }
+    let q = Transfer {secret:o.secret.clone(),payload:move data}
+    match std.sys.Thread.spawn(move q,{move item => do_transfer(move item)}) {
+        .Ok(t) => { finish_job(move j); j = .Running(move t); o.busy = kind.clone() }
+        .Err(_) => o.status = "Unable to start the download. Try Refresh."
+    }
+}
+fn outbox(s: State) -> str {
+    let root = std.path.parent(s.path) ?? "."
+    let tag = digest("outgoing/${s.online.secret}")
+    "$root/$tag.pending"
+}
+fn recent_path(s: State) -> str { "${outbox(s)}.recent" }
+fn remember_link(key: str) -> bool needs {ui.desktop.CredentialHost} {
+    if key.len() != 64 || !std.enc.is_lower_hex(key) { return false }
+    if (try ui.desktop.CredentialHost.set("chat.pulse.blood.online","favorite",key)) is .Err(_) { return false }
+    favorite_link() == key
+}
+fn favorite_link() -> str needs {ui.desktop.CredentialHost} {
+    let raw = ui.desktop.CredentialHost.get("chat.pulse.blood.online","favorite") ?? return ""
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_bytes(raw)
+    let key = bytes.to_str() ?? return ""
+    invite_key("$INVITE_PREFIX$key")
+}
+fn cache_outbox(s: State) -> bool needs {std.sys.Fs} {
+    let path = outbox(s)
+    if s.online.pending.is_empty() { let _ = try std.sys.Fs.remove(path); return true }
+    save(path,std.json.encode(s.online.pending))
+}
+fn add_letters(mut o: Online,items: Vec<Letter>) -> u64 {
+    let ids = Set.new<str>()
+    for p in o.list { let _ = ids.insert(p.id.clone()) }
+    let count: u64 = 0
+    for p in items {
+        if valid_letter(p) && ids.insert(p.id.clone()) { o.list.push(p.clone()); count += 1 }
+    }
+    if count != 0 {
+        o.list.sort_by { x,y =>
+            if x.time < y.time { .Less } else if x.time > y.time { .Greater }
+            else if x.id < y.id { .Less } else if x.id > y.id { .Greater } else { .Equal }
+        }
+    }
+    count
+}
+fn absorb(mut o: Online,raw: str,older: bool) -> bool {
+    let .Some(page) = parse_history(raw) else { return false }
+    let batch: Vec<Letter> = []
+    let contains = false
+    for row in page.rows {
+        if row.cursor == o.newest { contains = true }
+        if read_letter(o.secret,row) is .Some(p) { batch.push(p.clone()) }
+    }
+    let n = add_letters(mut o,batch)
+    if older || o.newest == "" || (!contains && page.rows.len() == 64) { o.older = page.next ?? "" }
+    if older { o.limit += n }
+    if !older && !page.rows.is_empty() { o.newest = page.rows[0].cursor.clone() }
+    o.status = if batch.len() == page.rows.len() { "Encrypted history synced" } else { "Skipped unverifiable messages" }
+    true
+}
+fn online_tick(mut s: State,mut job: Job) needs {std.sys.Fs,std.sys.Clock,std.sys.Threads,std.sys.Process,ui.desktop.Host} {
+    let now = millis_now()
+    let done = match job { .Running(t) => std.sys.Thread.is_finished(t), .Idle => false }
+    if done {
+        let raw = match move job { .Running(t) => std.sys.Thread.join(move t), .Idle => "" }
+        job = .Idle
+        let kind = s.online.busy.clone()
+        s.online.busy = ""
+        let ok = false
+        if kind == "send" {
+            if (std.json.decode<Receipt>(raw) ?? Receipt {saved:0}).saved == 1 {
+                let _ = s.online.pending.remove(0) ?? return
+                let _ = cache_outbox(s)
+                s.online.status = "Encrypted message saved"
+                ok = true
+            }
+        } else {
+            let before = s.online.list.len()
+            ok = absorb(mut s.online,raw,kind == "older")
+            if ok && kind == "latest" && s.online.cached != digest(raw) {
+                if save(recent_path(s),raw) { s.online.cached = digest(raw) }
+            }
+            if ok && kind == "latest" && before > 0 && s.online.list.len() > before && s.prefs.alerts {
+                let _ = try ui.desktop.notify(ui.desktop.Notification {title:"Pulse",body:"New encrypted room activity"})
+            }
+        }
+        if !ok { s.online.status = "Offline · retrying automatically" }
+        s.online.due = now + if !ok { 18000 } else if kind == "send" || !s.online.pending.is_empty() { 0 } else { 10000 }
+    }
+    if job is .Idle && s.online.due <= now {
+        let op = if s.online.pending.is_empty() { "latest" } else { "send" }
+        begin_transfer(mut s.online,mut job,op)
+    }
+}
+fn online_send(mut s: State) needs {std.sys.Random,std.sys.Clock,std.sys.Fs} {
+    if s.draft.trim() == "" { return }
+    let body = if s.online.quote == "" { s.draft.trim() } else { "↳ ${s.online.quote}\n${s.draft.trim()}" }
+    let p = Letter {name:s.online.name.clone(),id:std.enc.hex_str(std.sys.Random.bytes(16) ?? []),channel:s.online.channel.clone(),time:(std.sys.Clock.wall().ns/1000000).to_u64(),body:move body}
+    let .Some(row) = seal_letter(s.online.secret,p,std.sys.Random.bytes(12) ?? []) else { s.note = "Use a message up to 4000 bytes."; return }
+    s.online.pending.push(move row)
+    if !cache_outbox(s) { let _ = s.online.pending.pop() ?? return; s.note = "Could not store the encrypted outbox."; return }
+    let _ = add_letters(mut s.online,[p.clone()])
+    s.draft = ""; s.note = ""; s.online.quote = ""; s.online.due = 0
+}
+fn online_open(mut s: State,kind: str) needs {std.sys.Process,std.sys.Fs,std.sys.Random,std.sys.Env,ui.desktop.CredentialHost} {
+    let name = s.field.trim()
+    if !valid(name,24) { s.note = "Enter a display name first."; return }
+    let key = ""
+    if kind == "create_link" { key = std.enc.hex_str(std.sys.Random.bytes(32) ?? []) }
+    else if kind == "favorite" {
+        key = favorite_link()
+        if key == "" { s.note = "Choose Save favorite inside a room first, or allow Keychain access."; return }
+    }
+    else if kind == "saved_link" {
+        let home = std.sys.Env.var("HOME") ?? ""
+        key = invite_key(std.sys.Fs.read_text("$home/Library/Application Support/Pulse Web/Friends invite.txt") ?? "")
+    } else {
+        let cmd = std.sys.command("/usr/bin/pbpaste")
+        let clip = std.sys.Process.run(cmd) ?? return
+        key = invite_key(clip.stdout)
+    }
+    if key.len() != 64 { s.note = "Copy a full Pulse room invite, then choose Paste invite."; return }
+    s.online = Online {name:move name,secret:move key,status:"Loading messages…"}
+    s.note = ""; s.field = ""; s.query = ""; s.draft = ""
+    let cache = std.sys.Fs.read_text(recent_path(s)) ?? ""
+    if cache != "" && absorb(mut s.online,cache,false) {
+        s.online.cached = digest(cache)
+        s.online.status = "Loaded offline copy · checking for updates"
+    }
+    let raw = std.sys.Fs.read_text(outbox(s)) ?? ""
+    let items = std.json.decode<Vec<Envelope>>(raw) ?? []
+    for row in items {
+        if read_letter(s.online.secret,row) is .Some(p) {
+            s.online.pending.push(row.clone())
+            let _ = add_letters(mut s.online,[p.clone()])
+        }
+    }
+}
+
+
+test "saved room links round trip only through the credential host" {
+    provide {ui.desktop.CredentialHost.Memory} {
+        assert favorite_link() == ""
+        assert remember_link(digest("sample"))
+        assert !remember_link("bad")
+        assert favorite_link() == digest("sample")
+    }
+}
+test "overlapping encrypted history pages preserve order and suppress duplicate messages" {
+    let o = Online {secret:digest("sample")}
+    let iv: [u8;12] = [1;12]
+    let a = Letter {id:"0123456789abcdef0123456789abcdef",name:"Sam",channel:"general",time:7,body:"Hi"}
+    let .Some(env) = seal_letter(o.secret,a,iv) else { assert false; return }
+    let page = std.json.encode(HistoryPage {rows:[env.clone()],next:.Some("123")})
+    assert absorb(mut o,page,false)
+    assert o.older == "123"
+    assert absorb(mut o,page,true)
+    assert o.list.len() == 1
+}

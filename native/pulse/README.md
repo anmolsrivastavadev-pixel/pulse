@@ -1,4 +1,4 @@
-# Pulse 0.11.0 · Private preview
+# Pulse Blood 0.13.0 · Self-hosting guide
 
 Pulse is a self-hosted community chat app. The Apple silicon Mac app runs both the native client and the host. The Windows and Linux packages contain a native text chat client and a separate host with a browser interface. The iOS Simulator and Android packages open that interface in native WebViews.
 
@@ -6,10 +6,12 @@ All application logic, platform bindings written for Pulse and automated tests a
 
 **Keep the preview on trusted test networks.** [Blood’s project page](https://blood-lang.org/) identifies the language as pre-alpha and its TLS and cryptography as unaudited. Host operators can access normal conversations, files and relayed media. The separate locked Mac chats encrypt text only. They are experimental. Keep sensitive information out of this preview. The host accepts registrations, and the first account owns Pulse HQ. No public deployment, telemetry service, domain or trusted certificate is included.
 
+This guide covers profile-based servers. **Pulse Online** uses a different protocol for encrypted text with browser friends. See the [online quick start](../../README.md).
+
 ## Start on this Mac
 
-1. Open **Pulse.app** and select your existing profile or create a new one. Choose **Try a chat** in the left sidebar to message the built-in practice bot. Say hello or try `/flip`. All registered accounts on this host join **Pulse HQ**.
-2. Open [the local browser client](http://127.0.0.1:48732/) while Pulse is running. To try another user, create a different profile. To use the same profile, choose **Linked devices → Create code** on the Mac and **Link this device to a Mac** on the web.
+1. Open **Pulse Blood.app** and select your existing profile or create a new one. Choose **Try a chat** in the left sidebar to message the built-in practice bot. Say hello or try `/flip`. All registered accounts on this host join **Pulse HQ**.
+2. Open [the local browser client](http://127.0.0.1:48742/) while Pulse is running. To try another user, create a different profile. To use the same profile, choose **Linked devices → Create code** on the Mac and **Link this device to a Mac** on the web.
 3. Post in **general**. Desktop clients receive activity signals and the web message pane refreshes every three seconds. The sidebar updates on navigation. Use **•••** for replies, threads, editing, pins, reporting and deletion, depending on permissions.
 4. Create a private space with **+** on the left rail. Open the person-plus icon for its invite. In a browser, use **Manage servers** to copy the link. A recipient can sign up, sign in and accept the invitation. **A link containing 127.0.0.1 only works on the same computer.** For other devices, use a reachable test host as described below.
 
@@ -32,6 +34,7 @@ All application logic, platform bindings written for Pulse and automated tests a
 - Click a member to message, request friendship or block. Add a third person to a DM to start a separate group. The original history stays private to the original participants.
 - The desktop paperclip and browser **Share a file** accept up to 4 MiB. Open **View attachment** in a browser to preview JPEG, PNG or GIF files and download attachments. Mobile WebView file dialogs and downloads depend on the native shell. Use a full browser if unavailable.
 - Both clients support pinned-message search and pages of up to 60 matches. The Mac also offers emoji, mentions, basic text formatting, optional activity alerts, a Dock badge, density and accent controls. Unread state lasts for the current desktop session.
+- When creating a channel, an owner can require a named role. Grant or revoke it from a member’s profile. Moderators retain access. Threads inherit the requirement. Reactions include heart, thumbs up, fire and laugh.
 - Moderators can set a channel category, enable ten-second slow mode, lock posting, block one phrase per server, time out regular members for ten minutes and handle reports. The queue holds 100 reports per space. Resolve a report after review. Owners manage moderators, rotate private invites and remove or ban members. Removing or banning rotates the invite too.
 - Try `/help`, `/flip`, `/roll` and `/playing Chess`. Use `/playing` to clear manual activity. In a server, a moderator can enter `/teach rules Be kind.` and then anyone there can use `/rules`. Remove it with `/forget rules`. The 30 shortcuts per space are text replies.
 - In the browser, moderators can use **Manage servers → Create or replace webhook**. Save its private token once. Send a plain-text POST of 1 to 2,200 bytes to `/hook` with `Authorization: Bearer <token>` and `Content-Type: text/plain`. The only operation is publishing a labeled integration message to that one channel. Creating another key replaces the old one. **Disable webhook** revokes it.
@@ -40,18 +43,18 @@ In **Your profile**, game sharing is off by default. Turning it on checks for re
 
 ## Calls on Mac
 
-The phone icon joins a room in listening mode. The microphone starts voice. The video and screen buttons also turn on the microphone. The screen button shares the main display. Use the active control or **Leave** to stop. Check macOS camera, microphone and screen recording permissions and use headphones.
+The phone icon joins a room in listening mode. The microphone starts voice. Video and screen sharing preserve the microphone setting. Use the microphone button to unmute or mute independently. The screen button shares the main display. Use the active control or **Leave** to stop. Check macOS camera, microphone and screen recording permissions and use headphones.
 
-Voice uses 16 kHz mono PCM in 30 ms frames. Apple capture services supply pixel buffers to a Blood JPEG encoder. Slow requests lower video width, quality and frame rate from 480 pixels and up to ten frames per second to 320 or 192 pixels. A local filter estimates one dominant speaker echo and subtracts it when the microphone signal closely matches recent playback. Each desktop client can receive up to three other senders. Media stays in a short in-memory relay. Live camera capture, screen recording and real calls between devices remain unverified. Expect latency on slower hosts. The browser and WebViews do not support calls.
+Voice uses 16 kHz mono PCM in 30 ms frames. Apple capture services supply pixel buffers to a Blood JPEG encoder. Slow requests lower video width, quality and frame rate from 480 pixels and up to ten frames per second to 320 or 192 pixels. A local filter estimates one dominant speaker echo and subtracts it when the microphone signal closely matches recent playback. The Mac allocates playback streams on demand. Host bandwidth, frame queues and client resources still limit capacity. Media stays in a short in-memory relay. Live camera capture, screen recording and real calls between devices remain unverified. Expect latency on slower hosts. The browser and WebViews do not support calls.
 
 ## Hosting and storage
 
-On Mac the default directory is `~/Library/Application Support/Pulse`. An older `server.json` is imported when database state is absent. It remains untouched. New changes go to `pulse.db/`. **profiles.json** contains local profile information and may include plaintext account keys. Keep these files private. Stop the host before copying the directory. Use one host per data directory. Closing the Mac app stops its embedded host.
+On Mac the default directory is `~/Library/Application Support/Pulse Blood`. An older `server.json` is imported when database state is absent. It remains untouched. New changes go to `pulse.db/`. **profiles.json** contains local profile information and may include plaintext account keys. Keep these files private. Stop the host before copying the directory. Use one host per data directory. Closing the Mac app stops its embedded host.
 
-For a separate test instance, from the directory containing Pulse.app run
+For a separate test instance, from the directory containing Pulse Blood.app run
 
 ```sh
-PULSE_HOME="$(mktemp -d)" ./Pulse.app/Contents/MacOS/Pulse --serve 127.0.0.1:48737
+PULSE_HOME="$(mktemp -d)" "./Pulse Blood.app/Contents/MacOS/Pulse" --serve 127.0.0.1:48737
 ```
 
 Open [the second host](http://127.0.0.1:48737/). The standalone Windows and Linux hosts take an optional address directly, without `--serve`. Their default directory is `PulseData` under the working directory. Set `PULSE_HOME` to override it. `GET /health` returns `Pulse OK`. It confirms the process is answering requests.
@@ -59,8 +62,8 @@ Open [the second host](http://127.0.0.1:48737/). The standalone Windows and Linu
 For a private network test, place the certificate chain and matching private key in the host’s data directory as `chain.pem` and `key.pem`. The client needs the issuing CA in `ca.pem` before launch. Keep private keys on the host. Browsers and mobile devices must already trust the certificate. Replace the example name and address with the real host and configure DNS. The hostname must match the certificate. Start the server and client on separate machines.
 
 ```sh
-./Pulse.app/Contents/MacOS/Pulse --serve tls://chat.example.test@192.0.2.10:48737
-./Pulse.app/Contents/MacOS/Pulse --connect tls://chat.example.test@192.0.2.10:48737
+"./Pulse Blood.app/Contents/MacOS/Pulse" --serve tls://chat.example.test@192.0.2.10:48737
+"./Pulse Blood.app/Contents/MacOS/Pulse" --connect tls://chat.example.test@192.0.2.10:48737
 ```
 
 The corresponding browser address is `https://chat.example.test:48737/`. Remote plaintext listeners and connections are refused.
@@ -70,9 +73,9 @@ The corresponding browser address is `https://chat.example.test:48737/`. Remote 
 Quit the host first. Use a new archive path, then restore into a fresh directory. These commands also work with the portable hosts. The archive includes server accounts, password verifiers, messages and attachments. It is unencrypted. Store it privately. Browser sessions, device links, push tokens and registered OAuth clients are excluded. Password and authenticator data remain sensitive. Back up the desktop profile file, Keychain and any certificate keys separately.
 
 ```sh
-./Pulse.app/Contents/MacOS/Pulse --backup ./pulse-backup.json
-PULSE_HOME=./restored ./Pulse.app/Contents/MacOS/Pulse --restore ./pulse-backup.json
-PULSE_HOME=./restored ./Pulse.app/Contents/MacOS/Pulse --serve 127.0.0.1:48737
+"./Pulse Blood.app/Contents/MacOS/Pulse" --backup ./pulse-backup.json
+PULSE_HOME=./restored "./Pulse Blood.app/Contents/MacOS/Pulse" --restore ./pulse-backup.json
+PULSE_HOME=./restored "./Pulse Blood.app/Contents/MacOS/Pulse" --serve 127.0.0.1:48737
 ```
 
 ### Build and verify
@@ -85,7 +88,7 @@ blood test
 blood build -o ./Pulse
 ```
 
-For all optional tests use an empty loopback host at port 48922 and a separate disposable TLS host at `tls://localhost@127.0.0.1:48921` with a trusted test CA. The first server must have no accounts. The audio test sends silence to the default output. The test suite never enables the camera, microphone or screen capture.
+For the optional archive test, set `PULSE_ARCHIVE_TEST=1`. This writes one encrypted synthetic message to a new room at the hosted endpoint. For local integration tests use an empty loopback host at port 48922 and a separate disposable TLS host at `tls://localhost@127.0.0.1:48921` with a trusted test CA. The first server must have no accounts. The audio test sends silence to the default output. The test suite never enables the camera, microphone or screen capture.
 
 ```sh
 PULSE_TEST_ENDPOINT=127.0.0.1:48922 PULSE_TEST_CA=/path/to/ca.pem PULSE_TEST_SILENT_OUTPUT=1 BLOOD_NO_VERDICT_CACHE=1 blood test --show-output

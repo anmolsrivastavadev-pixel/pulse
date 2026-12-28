@@ -1,0 +1,98 @@
+namespace pulse
+
+// Keep these labels and the ASCII invite fragment compatible with Pulse web.
+const INVITE_PREFIX: str = "https://anmolsrivastavadev-pixel.github.io/pulse/#"
+const HISTORY_API: str = "https://pulse-history-7f65d2dd.vercel.app/api/history"
+@derive(std.Json)
+struct Letter { id: str, name: str, channel: str, time: u64, body: str }
+@derive(std.Json)
+struct Envelope { id: str, box: str, cursor: str = "" }
+@derive(std.Json)
+struct HistoryPage { rows: Vec<Envelope>, next: Option<str> = .None }
+@derive(std.Json)
+struct Receipt { saved: u64 }
+@derive(std.Json)
+struct Batch { op: str, rows: Vec<Envelope> }
+@derive(std.Json)
+struct Fetch { op: str = "read", before: str = "0" }
+
+fn invite_key(raw: str) -> str {
+    let link = raw.trim()
+    if !link.starts_with(INVITE_PREFIX) || link.len() != INVITE_PREFIX.len()+64 { return "" }
+    let key = link[INVITE_PREFIX.len()..link.len()]
+    if !std.enc.is_lower_hex(key) { return "" }
+    key.clone()
+}
+fn history_key(secret: str,label: str) -> Vec<u8> {
+    if secret.len() != 64 || !std.enc.is_lower_hex(secret) { return [] }
+    let prk = std.crypto.hkdf_sha256_extract("pulse-web-v1",secret)
+    std.crypto.hkdf_sha256_expand(prk,label,32) ?? []
+}
+fn valid_letter(p: Letter) -> bool {
+    if !valid(p.name,96) || p.id.len() != 32 || !std.enc.is_lower_hex(p.id) { return false }
+    if p.body.trim() == "" || p.body.len() > 4000 || p.time == 0 || p.time > 9000000000000 { return false }
+    p.channel == "general" || p.channel == "games" || p.channel == "random"
+}
+fn seal_letter(secret: str,p: Letter,iv: [u8]) -> Option<Envelope> {
+    if !valid_letter(p) || iv.len() != 12 { return .None }
+    let key = history_key(secret,"history-v2")
+    let ct = std.bytes.Bytes.new()
+    if (try std.crypto.aes_gcm_seal(key,iv,"",std.json.encode(p),mut ct)) is .Err(_) { return .None }
+    let buf = std.bytes.Bytes.new()
+    buf.push_bytes(iv); buf.push_bytes(ct.view_of())
+    let box = std.enc.base64_str(buf.view_of(),.Standard)
+    if box.len() > 10240 { return .None }
+    .Some(Envelope {id: p.id.clone(),box: move box})
+}
+fn read_letter(secret: str,row: Envelope) -> Option<Letter> {
+    if row.box.len() > 10240 { return .None }
+    let raw = std.enc.base64_decode_vec(row.box,.Standard) ?? return .None
+    if raw.len() < 29 { return .None }
+    let key = history_key(secret,"history-v2")
+    let plain = std.bytes.Bytes.new()
+    if (try std.crypto.aes_gcm_open(key,raw[0..12],"",raw[12..raw.len()],mut plain)) is .Err(_) { return .None }
+    let data = plain.to_str() ?? return .None
+    let p = std.json.decode<Letter>(data) ?? return .None
+    if p.id != row.id || !valid_letter(p) { return .None }
+    .Some(move p)
+}
+
+// No bearer credentials, message content or invite keys in process arguments.
+fn history_post(secret: str,payload: str) -> str needs {std.sys.Process} {
+    let cap = history_key(secret,"history-access-v2")
+    if cap.len() != 32 || payload.len() > 16000 { return "" }
+    let cmd = std.sys.command("/usr/bin/curl")
+    cmd.args = ["-q","--fail","--silent","--proto","=https","--max-time","12","--max-filesize","1048576","--config","-",HISTORY_API]
+    cmd.timeout_ns = 15000000000
+    let token = std.enc.hex_str(cap)
+    let json = std.json.encode(payload)
+    let data = "header = \"Origin: https://anmolsrivastavadev-pixel.github.io\"\nheader = \"Content-Type: application/json\"\nheader = \"Authorization: Bearer $token\"\ndata-binary = $json\n"
+    let child = std.sys.spawn_stdin(cmd) ?? return ""
+    if (try child.write_all(data)) is .Err(_) { std.sys.PipeChild.abort(move child); return "" }
+    let result = std.sys.PipeChild.close(move child) ?? return ""
+    if result.status is .Code {code} && code == 0 { return result.stdout.clone() }
+    ""
+}
+
+test "room links reject wrong origins and altered fragments" {
+    let key = digest("demo")
+    assert invite_key("$INVITE_PREFIX$key") == key
+    assert invite_key("https://example.org/#$key") == ""
+    assert invite_key("$INVITE_PREFIX$key?x") == ""
+}
+test "archive authenticates content and row identity" {
+    let p = Letter {name: "Ana",id: "00112233445566778899aabbccddeeff",channel: "games",body: "Hi ☀",time: 100}
+    let iv: [u8;12] = [7;12]
+    let secret = digest("test")
+    let .Some(row) = seal_letter(secret,p,iv) else { assert false; return }
+    assert read_letter(secret,row) is .Some(_)
+    assert read_letter(digest("another"),row) is .None
+    row.id = "11112233445566778899aabbccddeeff"
+    assert read_letter(secret,row) is .None
+}
+
+fn parse_history(text: str) -> Option<HistoryPage> {
+    let page = std.json.decode<HistoryPage>(text) ?? return .None
+    if page.rows.len() > 64 { return .None }
+    .Some(move page)
+}

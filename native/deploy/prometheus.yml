@@ -9,4 +9,4 @@ scrape_configs:
       type: Bearer
       credentials_file: /etc/prometheus/pulse.key
     static_configs:
-      - targets: ['127.0.0.1:48732']
+      - targets: ['127.0.0.1:48742']

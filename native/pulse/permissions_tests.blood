@@ -1,0 +1,53 @@
+namespace pulse
+
+test "required roles protect messages, files, calls and nested threads across revocation" {
+    let d = fixture()
+    let server = ask(mut d,"Mira","create",2,"Studio")
+    let lobby = server.room
+    let invite = server.world.spaces[1].invite.clone()
+    for name in ["Kai","Lee"] { assert ask(mut d,name,"join",2,invite).room == lobby }
+    let room = respond(mut d,Request {key:digest("Mira"),op:"channel",room:lobby,body:"mix",extra:"Editors"},1200).room
+    assert room != lobby && room != 2
+    assert ask(mut d,"Kai","grant",lobby,"Editors",3).error != ""
+    assert ask(mut d,"Kai","poll",room).room == 2
+    assert ask(mut d,"Mira","grant",lobby,"EDITORS",2).error == ""
+    assert can_call(d,room,2)
+    let uploaded = respond(mut d,Request {key:digest("Kai"),op:"send",room,body:"clip",file:"6162"},1201)
+    let post = uploaded.world.posts[0].id
+    assert ask(mut d,"Kai","download",room,"",post).payload == "6162"
+    let topic = ask(mut d,"Kai","thread",room,"notes",post).room
+    assert topic != room && topic != 2
+    assert ask(mut d,"Lee","poll",topic).room == 2
+    assert ask(mut d,"Mira","grant",lobby,"editors",2).error == ""
+    assert !can_call(d,room,2) && !can_call(d,topic,2)
+    assert ask(mut d,"Kai","poll",topic).room == 2
+    assert ask(mut d,"Kai","download",room,"",post).payload == ""
+    assert ask(mut d,"Kai","react",room,"",post).error != ""
+    assert ask(mut d,"Mira","grant",lobby,"Editors",2).error == ""
+    let kicked = ask(mut d,"Mira","kick",lobby,"",2)
+    assert ask(mut d,"Kai","join",2,kicked.world.spaces[1].invite).room == lobby
+    assert ask(mut d,"Kai","poll",room).room == 2
+}
+test "reactions toggle individually and old posts default to empty lists" {
+    let d = fixture()
+    let msg = ask(mut d,"Kai","dm",2,"",1).room
+    let p = ask(mut d,"Kai","send",msg,"hello").world.posts[0].id
+    let q = Request {op:"react",key:digest("Mira"),room:msg,target:p,extra:"fire"}
+    assert respond(mut d,q,1200).world.posts[0].fires.contains(1)
+    assert ask(mut d,"Mira","react",msg,"",p).world.posts[0].hearts.contains(1)
+    let again = respond(mut d,q,1200)
+    assert again.world.posts[0].fires.is_empty() && again.world.posts[0].hearts.contains(1)
+    let old = std.json.decode<Post>("{\"id\":5}") ?? Post {}
+    assert old.id == 5 && old.likes.is_empty()
+}
+test "script-free channel controls respect ownership" {
+    let d = fixture()
+    let own = ask(mut d,"Mira","create",2,"Band")
+    let guest = ask(mut d,"Lee","join",2,own.world.spaces[1].invite)
+    assert web_main(own,"test").contains("Optional required role")
+    assert !web_main(guest,"test").contains("Optional required role")
+    let sent = ask(mut d,"Lee","send",guest.room,"A new track")
+    let feed = web_feed(sent,"test")
+    assert feed.contains("value=fire") && feed.contains("value=laugh") && feed.contains("value=like")
+    assert !feed.contains("<script")
+}

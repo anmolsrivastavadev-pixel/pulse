@@ -47,11 +47,11 @@ fn can_call(d: Store,room: u64,id: u64) -> bool {
     true
 }
 fn record_action(mut d: Store,q: Request,id: u64,now: u64) {
-    if !(q.op == "timeout" || q.op == "resume" || q.op == "category" || q.op == "slow" || q.op == "filter" || q.op == "rotate" || q.op == "resolve" || q.op == "hook" || q.op == "unhook" || q.op == "ban" || q.op == "kick" || q.op == "role" || q.op == "delete" || q.op == "lock" || q.op == "unban" || q.op == "channel" || q.op == "pin") { return }
+    if !(q.op == "timeout" || q.op == "resume" || q.op == "category" || q.op == "slow" || q.op == "filter" || q.op == "rotate" || q.op == "resolve" || q.op == "hook" || q.op == "unhook" || q.op == "ban" || q.op == "kick" || q.op == "grant" || q.op == "role" || q.op == "delete" || q.op == "lock" || q.op == "unban" || q.op == "channel" || q.op == "pin") { return }
     let r = room_at(d.world,q.room)
     if r.space == 0 { return }
     let actor = member(d.world,id).name.clone()
-    let subject = if q.op == "timeout" || q.op == "resume" || q.op == "ban" || q.op == "kick" || q.op == "role" || q.op == "unban" { member(d.world,q.target).name.clone() } else { "#${r.title}" }
+    let subject = if q.op == "timeout" || q.op == "resume" || q.op == "ban" || q.op == "kick" || q.op == "grant" || q.op == "role" || q.op == "unban" { member(d.world,q.target).name.clone() } else { "#${r.title}" }
     for i in 0..d.world.spaces.len() {
         if d.world.spaces[i].id == r.space {
             let events = d.world.spaces[i].audit.clone()

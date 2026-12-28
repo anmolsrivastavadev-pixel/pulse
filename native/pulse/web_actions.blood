@@ -53,6 +53,8 @@ fn web_person(res: Response,id: u64,csrf: str) -> str {
         }
         if g.owner == res.me && g.members.contains(id) {
             html.push("<details><summary>Moderate member</summary>")
+            for x in g.grants { if x.user == id { html.push("<small>Role · ${escape(x.label)}</small>") } }
+            html.push(action_form("grant",n,id,csrf,"Grant or revoke role","<input name=body placeholder='Channel role' maxlength=20 required>"))
             html.push(action_form("role",n,id,csrf,if g.mods.contains(id) { "Remove moderator" } else { "Make moderator" }))
             if g.id > 1 {
                 html.push(action_form("kick",n,id,csrf,"Remove from server"))

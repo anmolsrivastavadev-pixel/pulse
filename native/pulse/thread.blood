@@ -4,6 +4,10 @@ fn timestamp(n: u64) -> str {
     let t = std.time.format_rfc3339(std.time.Timestamp {ns: n.to_i64()*1000000000})
     "${t[5..10]}   ${t[11..16]} UTC"
 }
+fn reaction(mut v: ui.View<Msg>,tag: str,icon: str,users: Vec<u64>,msg: u64,me: u64,a: u32) {
+    let label = if users.is_empty() { icon.clone() } else { "$icon  ${users.len()}" }
+    btn(mut v,tag,label,act(tag,msg),if users.contains(me) { a } else { LINE },INK)
+}
 fn message(s: State,p: Post,g: Space,mut v: ui.View<Msg>) {
     let person = member(s.data.world,p.author)
     let a = accent(s)
@@ -30,10 +34,16 @@ fn message(s: State,p: Post,g: Space,mut v: ui.View<Msg>) {
             }
             if p.file != "" { btn(mut v,"file","↓   ${cut(p.body,30)}",act("download",p.id)) }
             else { formatted(mut v,p.body,compact) }
-            if p.hearts.len() > 0 { btn(mut v,"hearts","♥  ${p.hearts.len()}",act("react",p.id),LINE,if p.hearts.contains(s.data.me) { a } else { SOFT }) }
+            if active || !p.hearts.is_empty() || !p.likes.is_empty() || !p.fires.is_empty() || !p.laughs.is_empty() {
+                v.row("reactions",ui.Box.row(5.0)) {mut v =>
+                    reaction(mut v,"react","♥",p.hearts,p.id,s.data.me,a)
+                    reaction(mut v,"like","👍",p.likes,p.id,s.data.me,a)
+                    reaction(mut v,"fire","🔥",p.fires,p.id,s.data.me,a)
+                    reaction(mut v,"laugh","😂",p.laughs,p.id,s.data.me,a)
+                }
+            }
             if active {
                 v.row("actions",ui.Box.row(5.0)) {mut v =>
-                    tool(mut v,"heart","heart.fill",act("react",p.id),BASE,a)
                     tool(mut v,"reply","arrowshape.turn.up.left",act("reply",p.id))
                     if g.id != 0 { tool(mut v,"thread","text.bubble",act("thread",p.id)) }
                     if mod || g.id == 0 { tool(mut v,"pin","pin",act("pin",p.id)) }
@@ -130,16 +140,13 @@ fn call_bar(s: State,mut v: ui.View<Msg>) {
             for u in s.data.world.users { if u.talking == s.voice { count += 1 } }
             txt(mut v,"Call  ·  $count",14.0,GREEN,true)
             v.space()
-            tool(mut v,"mic",if s.mode == "" { "mic.slash" } else { "mic" },act(if s.mode == "" { "voice" } else { s.mode.clone() }),if s.mode != "" { a } else { CARD })
+            tool(mut v,"mic",if s.muted { "mic.slash" } else { "mic" },act("mic"),if !s.muted { a } else { CARD })
             tool(mut v,"camera","video.fill",act("camera"),if s.mode == "camera" { a } else { CARD })
             tool(mut v,"screen","rectangle.on.rectangle",act("screen"),if s.mode == "screen" { a } else { CARD })
             btn(mut v,"leave","Leave",act("call"),0xb32949)
         }
-        prose(mut v,"disclosure",match s.mode {
-            "screen" => "Sharing the main screen and microphone. Click either control to stop."
-            "camera" => "Sharing the camera and microphone. Click either control to stop."
-            "voice" => "Microphone on. Camera and screen sharing also include your microphone."
-            _ => "Listening only. Camera and screen sharing also turn on your microphone."
-        },12.0,SOFT)
+        let mic = if s.muted { "Microphone muted" } else { "Microphone on" }
+        let picture = if s.mode == "screen" { "Sharing main screen" } else if s.mode == "camera" { "Camera on" } else { "Video off" }
+        prose(mut v,"disclosure","$mic · $picture",12.0,SOFT)
     }
 }

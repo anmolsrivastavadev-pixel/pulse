@@ -1,4 +1,4 @@
-# Pulse 0.11.0 · Private preview
+# Pulse Blood 0.13.0 · Release checks
 
 On a Mac, open Pulse, pick your name and choose **Try a chat**. This works offline. It creates a conversation with a built-in bot visible only to your profile through the app. Other people on the internet cannot reach this Mac through Pulse’s default settings.
 
@@ -15,7 +15,16 @@ On a Mac, open Pulse, pick your name and choose **Try a chat**. This works offli
 | Bots | Owner portal, OAuth device authorization, scoped posting and polling for new messages | Additional events, reliable replay across deletions, outbound event delivery, public app review |
 | Operations | Protected metrics, service examples, signed update staging, local load run | Managed alerts, release feed and automatic installation, notarization, sustained internet load testing |
 
-### Checks performed
+### 0.13 checks
+
+- All 46 Mac tests passed with isolated loopback and TLS hosts, silent audio output, synthetic JPEG and PCM frames, and a live encrypted archive round trip. A browser fixture decrypted and re-encoded byte for byte. The Mac room picker created an isolated online room.
+- A local relay delivered frames from eleven simulated speakers to a twelfth user. A separate routing test allocated and reused 16 playback slots without opening microphones. These tests measure routing only.
+- On restart the server retained a restricted channel, member grant, file and reaction. Revoking access kept the member out. Automated checks also cover thread inheritance and rejoining after removal.
+- A local 40-worker exercise sent 96 writes followed by 2,048 reads. The read phase reached about 4,394 requests per second with 14.7 ms p95 latency. The write p95 was 165.2 ms. This short local test does not predict public performance.
+- Two tests passed on the assembled portable host. The Windows and Linux client packages each passed their model test on the Mac and cross-compiled for x64. The target operating systems have not been exercised here.
+- Web compatibility is limited to shared-link text rooms in Pulse Online. Cloud calls still require the separate browser client. This preview has no uptime or retention guarantee.
+
+### Earlier checks on 0.11 and prior builds
 
 - Blood 0.0.25 built the Mac app and passed 36 tests with separate plain and TLS loopback hosts and silent audio output. These cover synthetic image buffers, generated PCM, a known authenticator test vector, replay prevention, encrypted DM separation, rejection of plaintext, update signatures and private practice chats. The hardware microphone, camera and screen were never captured.
 - In a disposable Mac profile, opening **Try a chat** displayed the bot greeting. A separate 0.10.0 test database kept its history through upgrade, backup and restore. Existing profiles appeared in the ordinary Mac picker after upgrade.

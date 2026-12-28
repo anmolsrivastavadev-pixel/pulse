@@ -1,4 +1,6 @@
-# Pulse mobile preview
+# Pulse mobile 0.11 preview
+
+These earlier clients still default to port 48732. For Pulse Blood 0.13 use the host’s address on port 48742. The Android example maps the two ports.
 
 These are native WebView clients for the Blood chat server. They do not host their own servers. Chat requires an active connection. Calls, Android push, general background sync and store distribution remain open. Apple push is a sandbox integration awaiting a signed device test. Use a full browser if your device cannot open a file chooser or handle downloads in the WebView.
 
@@ -8,7 +10,7 @@ Pulse-Android-arm64.apk is a locally signed test package for API 28 or later. Th
 
 ```sh
 adb install -r Pulse-Android-arm64.apk
-adb reverse tcp:48732 tcp:48732
+adb reverse tcp:48732 tcp:48742
 adb shell am start -n chat.pulse.blood.preview/android.app.NativeActivity
 ```
 

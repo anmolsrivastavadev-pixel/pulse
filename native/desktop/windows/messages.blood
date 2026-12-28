@@ -8,11 +8,13 @@ pub struct Person {
 pub struct Shortcut { name: str, reply: str }
 @derive(std.Json)
 pub struct Room {
+    required: str = ""
     seal: str = "", slow: bool = false, category: str = ""
     id: u64 = 0, space: u64 = 0, title: str = "", people: Vec<u64> = [], latest: u64 = 0, locked: bool = false, parent: u64 = 0
 }
 @derive(std.Json)
 pub struct Post {
+    likes: Vec<u64> = [], fires: Vec<u64> = [], laughs: Vec<u64> = []
     id: u64 = 0, room: u64 = 0, author: u64 = 0, body: str = "", time: u64 = 0
     edited: bool = false, pinned: bool = false, hearts: Vec<u64> = []
     reply: u64 = 0, file: str = ""
@@ -48,4 +50,12 @@ fn title(w: World,r: Room,id: u64) -> str {
 fn cut(t: str,n: u64) -> str {
     if t.len() <= n { return t.clone() }
     "${t[0..t.floor_char_boundary(n)]}…"
+}
+
+test "desktop labels restricted channels and handles emoji safely" {
+    let room = std.json.decode<Room>("{\"space\":3,\"title\":\"music\",\"required\":\"DJ\"}") ?? Room {}
+    assert title(World {},room,1) == "music" && room.required == "DJ"
+    assert cut("abc🔥123",4) == "abc…"
+    let post = std.json.decode<Post>("{\"fires\":[1,2]}") ?? Post {}
+    assert post.fires.len() == 2 && post.likes.is_empty()
 }

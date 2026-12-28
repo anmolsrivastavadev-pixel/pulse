@@ -5,10 +5,11 @@ pub struct Account { name: str, key: str, addr: str, vault: str = "" }
 @derive(std.Json)
 pub struct Prefs { accounts: Vec<Account> = [], theme: u64 = 0, alerts: bool = false, compact: bool = false }
 pub enum Msg {
-    Tick, Draft(str), Field(str), Second(str), Search(str)
+    Tick, CloudTick, Draft(str), Field(str), Second(str), Search(str)
     Action { op: str, id: u64 }
 }
 pub struct State {
+    online: Online = Online {}
     gaming: bool = false, game: str = "", fresh_snapshot: bool = false, dm_key: str = "", tried: str = ""
     path: str, ca: str = "", prefs: Prefs = Prefs {}, addr: str = LOCAL, key: str = ""
     data: Response = Response {}, draft: str = "", field: str = "", second: str = ""
@@ -16,7 +17,7 @@ pub struct State {
     edit: u64 = 0, reply: u64 = 0, focus: u64 = 0, tint: u64 = 0
     people: bool = true, pins: bool = false, timer: bool = false
     voice: u64 = 0, before: u64 = 0, typed: u64 = 0, offline: bool = false
-    mode: str = "", cursor: u64 = 0
+    muted: bool = true, mode: str = "", cursor: u64 = 0
     seen: Map<u64,u64> = Map.new(), editing_search: bool = false
     immediate: bool = false, limit: u64 = 7, code: str = "", expiry: u64 = 0, unread: u64 = 0, emoji: bool = false
 }
@@ -84,9 +85,9 @@ fn submit(mut s: State, mut c: ui.Cmds<Msg>) needs {std.sys.Net,std.sys.Clock,st
         }
         return
     }
-    if s.page == "filter" || s.page == "category" || s.page == "profile" || s.page == "thread" || s.page == "create" || s.page == "join" || s.page == "channel" {
+    if s.page == "grant" || s.page == "filter" || s.page == "category" || s.page == "profile" || s.page == "thread" || s.page == "create" || s.page == "join" || s.page == "channel" {
         s.before = 0
-        if sync(mut s,Request {op: s.page.clone(),body: s.field.clone(),extra: s.second.clone(),target: if s.page == "thread" { s.focus } else { s.tint }}) { clear_panel(mut s) }
+        if sync(mut s,Request {op: s.page.clone(),body: s.field.clone(),extra: s.second.clone(),target: if s.page == "grant" || s.page == "thread" { s.focus } else { s.tint }}) { clear_panel(mut s) }
         return
     }
     if s.page == "sealed" { return }
@@ -167,6 +168,7 @@ fn handle(mut s: State,op: str,id: u64,mut c: ui.Cmds<Msg>) needs {ui.desktop.Cr
         "browser" => {
             if (try ui.desktop.open_url(browser_address(s.addr))) is .Err(_) { s.note = "Unable to open the host. Check its browser address." }
         }
+        "online" => { clear_panel(mut s); s.page = "online" }
         "import" => { clear_panel(mut s); s.page = "import" }
         "host" => { s.page = "host"; s.field = s.addr.clone() }
         "login" => {
@@ -206,7 +208,17 @@ fn handle(mut s: State,op: str,id: u64,mut c: ui.Cmds<Msg>) needs {ui.desktop.Cr
         "more" => s.limit = 60
         "latest" => { s.before = 0; s.query = ""; s.pins = false; s.editing_search = false; s.limit = 7; let _ = sync(mut s,Request {}) }
         "call" => { s.voice = if s.voice == 0 { s.data.room } else { 0 } }
-        "voice" | "screen" | "camera" => { if s.voice != 0 { s.mode = if s.mode == op { "" } else { op.clone() } } }
+        "mic" => {
+            if s.voice == 0 { return }
+            s.muted = !s.muted
+            if s.mode == "" || s.mode == "voice" { s.mode = if s.muted { "" } else { "voice" } }
+        }
+        "screen" | "camera" => {
+            if s.voice != 0 { s.mode = if s.mode != op { op.clone() } else if s.muted { "" } else { "voice" } }
+        }
+        "like" | "fire" | "laugh" => {
+            if sync(mut s,Request {op:"react",extra:op.clone(),target:id}) { clear_panel(mut s) }
+        }
         "attach" => attach(mut s)
         "download" => download(mut s,id)
         "category" => { clear_panel(mut s); s.field = room_at(s.data.world,s.data.room).category.clone(); s.page = "category" }
@@ -225,6 +237,7 @@ fn handle(mut s: State,op: str,id: u64,mut c: ui.Cmds<Msg>) needs {ui.desktop.Cr
 }
 fn update(mut s: State,move msg: Msg,mut c: ui.Cmds<Msg>) needs {ui.desktop.CredentialHost,ui.desktop.Host,std.sys.Net,std.sys.Clock,std.sys.Fs,std.sys.Random} {
     match move msg {
+        .CloudTick => ()
         .Tick => {
             s.timer = false
             if s.data.me != 0 { refresh(mut s) }
@@ -237,7 +250,7 @@ fn update(mut s: State,move msg: Msg,mut c: ui.Cmds<Msg>) needs {ui.desktop.Cred
     }
     if !s.timer && s.data.me != 0 { c.after(std.time.millis(if s.offline { 3500 } else { 130 }),.Tick); s.timer = true }
 }
-fn window(root: str,addr: str) -> u8 needs {ui.desktop.CredentialHost,AV,AQ,std.Unsafe,std.sys.Process,ui.WindowHost,ui.desktop.Host,std.sys.Net,std.sys.Clock,std.sys.Fs,std.sys.Random} {
+fn window(root: str,addr: str) -> u8 needs {std.sys.Threads,std.sys.Env,ui.desktop.CredentialHost,AV,AQ,std.Unsafe,std.sys.Process,ui.WindowHost,ui.desktop.Host,std.sys.Net,std.sys.Clock,std.sys.Fs,std.sys.Random} {
     let path = "$root/profiles.json"
     let raw = std.sys.Fs.read_text(path) ?? ""
     let cfg = std.json.decode<Prefs>(raw) ?? Prefs {}
@@ -245,13 +258,18 @@ fn window(root: str,addr: str) -> u8 needs {ui.desktop.CredentialHost,AV,AQ,std.
     let state = State {ca: move ca,path: path.clone(),prefs: move cfg,addr: addr.clone()}
     let proc = Devices {}
     defer shutdown(move proc)
-    ui.app.run("Pulse",1180.0,760.0,move state,draw,{mut s,move m,mut c => { device_event(mut s,mut proc,move m,mut c) }})
+    let job: Job = .Idle
+    defer finish_job(move job)
+    ui.app.run("Pulse",1180.0,760.0,move state,draw,{mut s,move m,mut c => {
+        if s.page == "online" { room_event(mut s,mut job,move m,mut c) }
+        else { device_event(mut s,mut proc,move m,mut c) }
+    }})
 }
 
 pub fn main() -> u8 {
     provide { ui.desktop.KeychainSys, ui.desktop.CredentialHost.Live, AV, AQ, std.Unsafe, std.sys.Host, ui.desktop.DesktopSys, ui.desktop.Host.Live, ui.WindowHost, std.sys.Threads.Live } {
         let args = std.os.args()
-        let root = std.sys.Env.var("PULSE_HOME") ?? "${std.sys.Env.var("HOME") ?? "."}/Library/Application Support/Pulse"
+        let root = std.sys.Env.var("PULSE_HOME") ?? "${std.sys.Env.var("HOME") ?? "."}/Library/Application Support/Pulse Blood"
         if (try std.sys.Fs.make_dir_all(root)) is .Err(_) { return 1 }
         if args.len() == 1 && args[0] == "--stage-update" { return stage_release(root) }
         if !(args.len() > 0 && args[0].starts_with("--")) && (std.sys.Fs.exists("$root/update.pub") ?? false) { let _ = stage_release(root) }

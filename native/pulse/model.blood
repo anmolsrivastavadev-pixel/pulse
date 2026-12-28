@@ -8,18 +8,23 @@ pub struct Person {
 @derive(std.Json)
 pub struct Shortcut { name: str, reply: str }
 @derive(std.Json)
+pub struct Grant { user: u64, label: str }
+@derive(std.Json)
 pub struct Space {
+    grants: Vec<Grant> = []
     filter: str = "", reports: Vec<Flag> = [], silenced: Vec<Suspension> = []
     id: u64 = 0, title: str = "", owner: u64 = 0, invite: str = ""
     members: Vec<u64> = [], mods: Vec<u64> = [], shortcuts: Vec<Shortcut> = [], audit: Vec<str> = [], banned: Vec<u64> = []
 }
 @derive(std.Json)
 pub struct Room {
+    required: str = ""
     seal: str = "", slow: bool = false, category: str = ""
     id: u64 = 0, space: u64 = 0, title: str = "", people: Vec<u64> = [], latest: u64 = 0, locked: bool = false, parent: u64 = 0
 }
 @derive(std.Json)
 pub struct Post {
+    likes: Vec<u64> = [], fires: Vec<u64> = [], laughs: Vec<u64> = []
     id: u64 = 0, room: u64 = 0, author: u64 = 0, body: str = "", time: u64 = 0
     edited: bool = false, pinned: bool = false, hearts: Vec<u64> = []
     reply: u64 = 0, file: str = ""
@@ -81,7 +86,12 @@ fn room_at(w: World, id: u64) -> Room {
 fn allowed(w: World, r: Room, id: u64) -> bool {
     if id == 0 || r.id == 0 { return false }
     if r.space == 0 { return r.people.contains(id) }
-    for g in w.spaces { if g.id == r.space { return g.members.contains(id) } }
+    for g in w.spaces {
+        if g.id != r.space { continue }
+        if !g.members.contains(id) { return false }
+        if r.required == "" || admin(g,id) { return true }
+        for role in g.grants { if role.user == id && role.label == r.required { return true } }
+    }
     false
 }
 fn admin(g: Space, id: u64) -> bool { id != 0 && (g.owner == id || g.mods.contains(id)) }
@@ -161,6 +171,7 @@ fn change(mut d: Store, q: Request, id: u64, now: u64, mut out: Response) -> str
                 out.room = add_room(mut d,g.id,t,[])
                 let at = d.world.rooms.len()-1
                 d.world.rooms[at].parent = peer
+                d.world.rooms[at].required = r.required.clone()
                 add_post(mut d,out.room,0,"From #${r.title} · $topic",now,0,"")
                 return ""
             }
@@ -193,10 +204,27 @@ fn change(mut d: Store, q: Request, id: u64, now: u64, mut out: Response) -> str
         }
         return "Unknown invite code."
     }
+    if q.op == "grant" && ok && g.owner == id && other && g.members.contains(peer) {
+        let label = lower(t)
+        if !valid(label,20) { return "Enter a role name up to 20 bytes." }
+        for i in 0..d.world.spaces.len() {
+            if d.world.spaces[i].id != g.id { continue }
+            let n = g.grants.len()
+            d.world.spaces[i].grants.retain { x => x.user != peer || x.label != label }
+            if d.world.spaces[i].grants.len() == n {
+                d.world.spaces[i].grants.push(Grant {user:peer,label:label.clone()})
+            }
+        }
+        return ""
+    }
     if q.op == "channel" && mod {
+        let label = lower(q.extra.trim())
+        if label != "" && (!valid(label,20) || g.owner != id) { return "Only the owner can set a role up to 20 bytes." }
         if !valid(t,24) { return "Enter a channel name up to 24 bytes." }
         for x in d.world.rooms { if x.space == g.id && lower(x.title) == lower(t) { return "Channel already exists." } }
         out.room = add_room(mut d,g.id,t,[])
+        let last = d.world.rooms.len()-1
+        d.world.rooms[last].required = label.clone()
         return ""
     }
     if q.op == "unban" && g.owner == id && g.banned.contains(peer) {
@@ -209,6 +237,7 @@ fn change(mut d: Store, q: Request, id: u64, now: u64, mut out: Response) -> str
                 if q.op == "ban" { d.world.spaces[i].banned.push(peer) }
                 d.world.spaces[i].members.retain { who => who != peer }
                 d.world.spaces[i].mods.retain { who => who != peer }
+                d.world.spaces[i].grants.retain { x => x.user != peer }
                 let code = digest("${q.key}/${g.invite}/$now")
                 d.world.spaces[i].invite = code[0..16].clone()
             }
@@ -321,7 +350,16 @@ fn change(mut d: Store, q: Request, id: u64, now: u64, mut out: Response) -> str
     for i in 0..d.world.posts.len() {
         if d.world.posts[i].id == peer && d.world.posts[i].room == r.id {
             let own = d.world.posts[i].author == id
-            if q.op == "react" { flip(mut d.world.posts[i].hearts,id); return "" }
+            if q.op == "react" {
+                match q.extra {
+                    "like" => flip(mut d.world.posts[i].likes,id)
+                    "fire" => flip(mut d.world.posts[i].fires,id)
+                    "laugh" => flip(mut d.world.posts[i].laughs,id)
+                    "" => flip(mut d.world.posts[i].hearts,id)
+                    _ => return "Choose an available reaction."
+                }
+                return ""
+            }
             if q.op == "pin" && (mod || r.space == 0) {
                 d.world.posts[i].pinned = !d.world.posts[i].pinned
                 return ""

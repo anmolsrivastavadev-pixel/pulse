@@ -1,0 +1,42 @@
+namespace pulse
+
+fn watch_socket(s: State) -> Socket needs {std.sys.Net,std.sys.Clock,std.sys.Random} {
+    let (name,ip) = split_endpoint(s.addr)
+    let address = std.sys.SocketAddr.parse(ip) ?? return .Dead
+    let fd = std.sys.Net.connect(address,.Some(std.os.Timespec {sec: 1,nsec: 0})) ?? return .Dead
+    if (try std.sys.Net.set_nonblocking(fd,true)) is .Err(_) { let _ = try std.sys.Net.close(move fd); return .Dead }
+    if name == "" { return .Plain(move fd) }
+    let seed = std.sys.Random.bytes(32) ?? []
+    if seed.len() != 32 { let _ = try std.sys.Net.close(move fd); return .Dead }
+    let roots = tls.TrustStore.from_pem(s.ca) ?? tls.TrustStore.new()
+    let cfg = tls.ClientConfig {server_name: .Dns {name: name.clone()},roots: move roots,alpn: []}
+    let hs = tls.io.Handshake.client(move cfg,move fd,tls.array32(seed),std.sys.Clock.wall(),millis_now(),3000)
+    let .Some(stream) = negotiate(move hs) else { return .Dead }
+    .Secure(move stream)
+}
+fn listen_updates(mut s: State,mut d: Devices) needs {std.sys.Net,std.sys.Clock,std.sys.Random,ui.desktop.Host} {
+    let now = millis_now()
+    if d.watch is .Dead {
+        stop_socket(move d.watch)
+        d.watch = watch_socket(s)
+        let watch = Watch {watch: s.key.clone()}
+        if !transmit(mut d.watch,"${std.json.encode(watch)}\n") {
+            stop_socket(move d.watch); d.watch = .Dead
+            refresh(mut s)
+            return
+        }
+        d.last_signal = now
+    }
+    let data = std.bytes.Bytes.new()
+    if !receive_step(mut d.watch,mut data) || now - d.last_signal > 8000 {
+        stop_socket(move d.watch); d.watch = .Dead
+        refresh(mut s)
+        return
+    }
+    if data.len() > 0 { d.last_signal = now }
+    if data.len() > 0 || s.immediate || now - d.last_sync > 1500 {
+        d.last_sync = now
+        s.immediate = false
+        refresh(mut s)
+    }
+}

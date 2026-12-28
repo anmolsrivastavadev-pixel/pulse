@@ -3,13 +3,13 @@
 <plist version="1.0"><dict>
 <key>CFBundleIconFile</key><string>Pulse.icns</string>
 <key>CFBundleExecutable</key><string>Pulse</string>
-<key>CFBundleName</key><string>Pulse</string>
-<key>CFBundleIdentifier</key><string>chat.pulse.blood.local</string>
+<key>CFBundleName</key><string>Pulse Blood</string>
+<key>CFBundleIdentifier</key><string>chat.pulse.blood.native</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleVersion</key><string>4</string>
-<key>CFBundleShortVersionString</key><string>0.11.0</string>
+<key>CFBundleVersion</key><string>5</string>
+<key>CFBundleShortVersionString</key><string>0.13.0</string>
 <key>LSMinimumSystemVersion</key><string>15.0</string>
 <key>NSCameraUsageDescription</key><string>Share your camera only when you enable video in a Pulse call.</string>
-<key>NSMicrophoneUsageDescription</key><string>Share your voice only when you turn on the microphone, video or screen sharing.</string>
+<key>NSMicrophoneUsageDescription</key><string>Share your voice only when you turn on the microphone.</string>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>

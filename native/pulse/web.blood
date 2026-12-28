@@ -107,7 +107,9 @@ fn web_main(res: Response,csrf: str,origin: str = "") -> str {
     if !g.invite.is_empty() { html.push("<small>Share this invite link</small><code>${escape(origin)}/invite?code=${escape(g.invite)}</code>") }
     if admin(g,res.me) {
         html.push(web_form("channel",n,csrf))
-        html.push("<input name=body placeholder='Channel name' maxlength=22 required><button class=quiet>Create channel</button></form>")
+        html.push("<input name=body placeholder='Channel name' maxlength=24 required>")
+        if g.owner == res.me { html.push("<input name=extra placeholder='Optional required role' maxlength=20>") }
+        html.push("<button class=quiet>Create channel</button></form>")
         html.push(web_form("lock",n,csrf))
         html.push("<button class=quiet>Toggle read-only</button></form>")
         html.push(action_form("slow",n,0,csrf,if r.slow { "Disable slow mode" } else { "Slow mode · 10 seconds" }))
@@ -170,7 +172,8 @@ fn web_feed(res: Response,csrf: str,history: bool = false,query: str = "",pins: 
         if p.file != "" { html.push("<a class=quiet target=_top href='/file?room=${p.room}&id=${p.id}'>View attachment</a>") }
         html.push("<div style='display:flex;align-items:center;gap:12px'><a target=_top aria-label='Message actions' href='/post?room=${p.room}&id=${p.id}'>•••</a>")
         html.push(web_form("react",p.room,csrf))
-        html.push("<button class=reaction name=id value='${p.id}'>♥ &nbsp;${p.hearts.len()}</button></form></div></div></article>")
+        html.push("<input type=hidden name=id value='${p.id}'><button class=reaction aria-label='Heart'>♥ ${p.hearts.len()}</button>")
+        html.push("<button class=reaction name=extra value=like>👍 ${p.likes.len()}</button><button class=reaction name=extra value=fire>🔥 ${p.fires.len()}</button><button class=reaction name=extra value=laugh>😂 ${p.laughs.len()}</button></form></div></div></article>")
     }
     html.push("<span id=latest></span></main>")
     shell(html,!history)
@@ -250,11 +253,12 @@ fn web(mut h: Runtime,raw: str,secure: bool) -> str needs {std.sys.Clock,std.sys
         return page("303 See Other","","Location: $dest\r\nSet-Cookie: $cookie_name=; $flags; Max-Age=0\r\n")
         }
         match route_name {
-            "/send" | "/react" | "/dm" | "/join" | "/create" | "/channel" | "/lock" | "/pin" | "/edit" | "/thread" | "/delete" | "/block" | "/friend" | "/rotate" | "/hook-create" | "/unhook" | "/timeout" | "/resume" | "/filter" | "/slow" | "/category" | "/report" | "/resolve" | "/group" | "/role" | "/kick" | "/ban" | "/unban" => ()
+            "/send" | "/react" | "/dm" | "/join" | "/create" | "/channel" | "/lock" | "/pin" | "/edit" | "/thread" | "/delete" | "/block" | "/friend" | "/rotate" | "/hook-create" | "/unhook" | "/timeout" | "/resume" | "/filter" | "/slow" | "/category" | "/report" | "/resolve" | "/group" | "/grant" | "/role" | "/kick" | "/ban" | "/unban" => ()
             _ => return bad
         }
         q.op = route_name[1..route_name.len()].clone()
         q.body = param(body,"body")
+        if q.op == "channel" || q.op == "react" { q.extra = param(body,"extra") }
         q.target = std.num.parse_u64(param(body,"id")) ?? 0
         if route_name == "/hook-create" {
             let bytes = std.sys.Random.bytes(32) ?? return bad

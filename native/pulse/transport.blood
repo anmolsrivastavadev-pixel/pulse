@@ -1,6 +1,6 @@
 namespace pulse
 
-const LOCAL: str = "127.0.0.1:48732"
+const LOCAL: str = "127.0.0.1:48742"
 
 fn seconds() -> u64 needs { std.sys.Clock } { (std.sys.Clock.wall().ns / 1000000000).to_u64() }
 fn pause(ms: i64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.millis(ms)) }
