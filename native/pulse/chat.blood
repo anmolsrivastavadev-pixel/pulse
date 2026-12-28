@@ -1,0 +1,148 @@
+namespace pulse
+
+fn title(w: World,r: Room,id: u64) -> str {
+    if r.space != 0 { return r.title.clone() }
+    if r.people.len() == 1 { return "Practice chat" }
+    let names: Vec<str> = []
+    for n in r.people { if n != id { names.push(member(w,n).name.clone()) } }
+    if r.seal != "" { return "🔒 ${std.text.join(names,", ")}" }
+    std.text.join(names,", ")
+}
+fn online(s: State,p: Person) -> bool { p.seen + 5 >= s.data.now }
+fn friend_text(s: State,id: u64) -> str {
+    for x in s.data.world.links {
+        if x.a == id || x.b == id {
+            if x.accepted { return "Remove friend" }
+            if x.a == id { return "Accept request" }
+            return "Cancel request"
+        }
+    }
+    "Add friend"
+}
+fn entry(mut v: ui.View<Msg>,k: str,label: str,icon: str,move m: Msg,on: bool,a: u32) {
+    let st = v.style(ui.Style {radius: 8.0,bg: .Some(if on { rgb(PANEL).mix_srgb(rgb(a),0.18) } else { rgb(PANEL) }),hover_bg: .Some(rgb(LINE))})
+    v.row(k,ui.Box {h: .Fixed(36.0),align: .Center,pad: ui.Insets.xy(10.0,0.0),gap: 10.0,style: st}) {mut v =>
+        symbol(mut v,icon,16.0,if on { a } else { MUTED })
+        txt(mut v,cut(label,19),14.0,if on { INK } else { SOFT },on)
+    }
+    v.on_click(move m)
+}
+fn nav_label(s: State,r: Room) -> str {
+    let label = title(s.data.world,r,s.data.me)
+    if r.latest > (s.seen.lookup(r.id) ?? 0) && r.id != s.data.room { return "•  $label" }
+    for u in s.data.world.users { if u.talking == r.id { return "◉  $label" } }
+    label
+}
+fn navigation(s: State,r: Room,g: Space,mut v: ui.View<Msg>) {
+    let a = accent(s)
+    let me = member(s.data.world,s.data.me)
+    v.col("rail",ui.Box {w: .Fixed(70.0),h: .Fill,pad: ui.Insets.xy(0.0,18.0),align: .Center,gap: 14.0,style: flat(mut v,RAIL)}) {mut v =>
+        gap(mut v,"traffic",5.0)
+        brand(mut v,a,1.0)
+        v.on_click(act("room",2))
+        gap(mut v,"g",2.0)
+        v.rect("bar",ui.Box {w: .Fixed(32.0),h: .Fixed(1.0),style: flat(mut v,LINE)})
+        v.scroll("servers",ui.Box {h: .Fill}) {mut v =>
+            v.col("icons",ui.Box {align: .Center,gap: 11.0}) {mut v =>
+            for x in s.data.world.spaces {
+                let active = g.id == x.id
+                v.row("g${x.id}",ui.Box {w: .Fixed(44.0),h: .Fixed(44.0),align: .Center,justify: .Center,style: tile(mut v,if active { a } else { CARD },if active { 13.0 } else { 22.0 })}) {mut v =>
+                    if x.id == 1 { symbol(mut v,"house.fill",19.0,INK) } else { txt(mut v,initial(x.title),18.0,INK,true) }
+                }
+                let first: u64 = 2
+                for y in s.data.world.rooms { if y.space == x.id { first = y.id; break } }
+                v.on_click(act("room",first)); v.describe_click_label(x.title)
+            }
+            tool(mut v,"add","plus",act("create"),CARD,SOFT)
+            tool(mut v,"join","link",act("join"),CARD,SOFT)
+            }
+        }
+        tool(mut v,"prefs","gearshape",act("profile"),RAIL,MUTED)
+    }
+    v.col("side",ui.Box {w: .Fixed(224.0),h: .Fill,style: flat(mut v,PANEL)}) {mut v =>
+        v.row("title",ui.Box {h: .Fixed(64.0),pad: ui.Insets.xy(17.0,0.0),align: .Center}) {mut v =>
+            txt(mut v,if g.id == 0 { "Messages" } else { cut(g.title,17) },17.0,INK,true)
+            v.space()
+            tool(mut v,"invite","person.badge.plus",act("invite"),PANEL)
+        }
+        line(mut v,"line")
+        v.scroll("lists",ui.Box {h: .Fill,pad: ui.Insets.xy(12.0,16.0),gap: 4.0}) {mut v =>
+            if s.addr == LOCAL { entry(mut v,"practice","Try a chat","bubble.left.and.bubble.right",act("practice"),r.space == 0 && r.people.len() == 1,a) }
+            entry(mut v,"friends","Friends","person.2",act("friends"),s.page == "friends",a)
+            entry(mut v,"new","New message","square.and.pencil",act("directory"),s.page == "directory",a)
+            entry(mut v,"devices","Linked devices","laptopcomputer.and.iphone",act("devices"),s.page == "devices",a)
+            if g.id != 0 {
+                if admin(g,me.id) { entry(mut v,"tools","Moderation","shield.lefthalf.filled",act("manage"),s.page == "manage",a) }
+                gap(mut v,"c",12.0)
+                v.row("channels",ui.Box {h: .Fixed(32.0),align: .Center,pad: ui.Insets.xy(9.0,0.0)}) {mut v =>
+                    txt(mut v,"CHANNELS",11.0,MUTED,true)
+                    v.space()
+                    if admin(g,me.id) { tool(mut v,"create","plus",act("channel"),PANEL,MUTED) }
+                }
+                let last_category = ""
+                for y in s.data.world.rooms {
+                    if y.space == g.id && y.category != last_category {
+                        last_category = y.category.clone()
+                        if last_category != "" { txt(mut v,cut(last_category,20),12.0,MUTED,true) }
+                    }
+                    if y.space == g.id { entry(mut v,"r${y.id}",nav_label(s,y),if y.locked { "lock" } else if y.parent > 0 { "arrow.turn.down.right" } else { "number" },act("room",y.id),r.id == y.id,a) }
+                }
+            }
+            gap(mut v,"d",18.0)
+            v.row("direct",ui.Box {h: .Fixed(28.0),align: .Center,pad: ui.Insets.xy(9.0,0.0)}) {mut v => txt(mut v,"DIRECT MESSAGES",11.0,MUTED,true) }
+            let found = false
+            for y in s.data.world.rooms {
+                if y.space == 0 && (y.people.len() != 1 || s.addr != LOCAL) {
+                    found = true
+                    entry(mut v,"dm${y.id}",nav_label(s,y),if y.people.len() > 2 { "person.2" } else { "bubble.left" },act("room",y.id),r.id == y.id,a)
+                }
+            }
+            if !found { entry(mut v,"start","Start a chat","plus.circle",act("directory"),false,a) }
+        }
+        line(mut v,"foot")
+        v.row("self",ui.Box {h: .Fixed(74.0),align: .Center,pad: ui.Insets.xy(15.0,0.0),gap: 10.0,style: tile(mut v,PANEL)}) {mut v =>
+            avatar(mut v,me,36.0)
+            v.col("info",ui.Box {gap: 4.0}) {mut v =>
+                txt(mut v,cut(me.name,15),14.0,INK,true)
+                txt(mut v,if s.offline { "Disconnected" } else if me.game != "" { cut("Playing ${me.game}",17) } else if me.status == "" { "Online" } else { cut(me.status,17) },12.0,if s.offline { MUTED } else { GREEN })
+            }
+            symbol(mut v,"ellipsis",15.0,MUTED)
+        }
+        v.on_click(act("profile"))
+    }
+}
+fn person_row(s: State,p: Person,g: Space,mut v: ui.View<Msg>) {
+    v.row("user${p.id}",ui.Box {h: .Fixed(55.0),align: .Center,gap: 10.0,pad: ui.Insets.xy(8.0,3.0),style: tile(mut v,PANEL)}) {mut v =>
+        avatar(mut v,p,33.0)
+        v.col("name",ui.Box {gap: 3.0}) {mut v =>
+            txt(mut v,cut(p.name,15),14.0,INK,true)
+            let role = if p.id == g.owner { "Owner" } else if admin(g,p.id) { "Moderator" } else { "Member" }
+            txt(mut v,if p.game != "" { cut("Playing ${p.game}",17) } else if p.status == "" { role } else { cut(p.status,17) },12.0,MUTED)
+        }
+        v.rect("dot",ui.Box {w: .Fixed(8.0),h: .Fixed(8.0),style: flat(mut v,if online(s,p) { GREEN } else { MUTED },5.0)})
+    }
+    v.on_click(if p.id == s.data.me { act("profile") } else { act("person",p.id) })
+}
+fn workspace(s: State,mut v: ui.View<Msg>) {
+    let r = room_at(s.data.world,s.data.room)
+    let g = space_at(s.data.world,r.space)
+    let wide = v.width() > 1010.0
+    v.row("main",ui.Box {h: .Fill,style: flat(mut v,BASE)}) {mut v =>
+        navigation(s,r,g,mut v)
+        if s.page != "" { panel(s,r,g,mut v) } else {
+            thread_view(s,r,g,mut v)
+            if wide && s.people {
+                let ids = if r.space == 0 { r.people.clone() } else { g.members.clone() }
+                v.col("members",ui.Box {w: .Fixed(214.0),h: .Fill,style: flat(mut v,PANEL)}) {mut v =>
+                    v.row("head",ui.Box {h: .Fixed(64.0),align: .Center,pad: ui.Insets.xy(20.0,0.0),gap: 10.0}) {mut v =>
+                        txt(mut v,"Members",15.0,INK,true); txt(mut v,"${ids.len()}",13.0,MUTED)
+                    }
+                    line(mut v,"rule")
+                    v.scroll("names",ui.Box {h: .Fill,pad: ui.Insets.all(11.0),gap: 2.0}) {mut v =>
+                        for id in ids { person_row(s,member(s.data.world,id),g,mut v) }
+                    }
+                }
+            }
+        }
+    }
+}

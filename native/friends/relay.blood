@@ -1,0 +1,27 @@
+namespace pulse
+
+// Frames live in a bounded memory-only queue. The message database never sees them.
+@derive(std.Json)
+pub struct Chunk { id: u64, user: u64, room: u64, epoch: u64, time: u64, kind: str, data: str, audio: str = "" }
+pub struct Relay { next: u64 = 1, chunks: Vec<Chunk> = [] }
+fn relay(mut live: Relay, q: Request, mut res: Response) {
+    let now = res.now
+    let me = res.me
+    live.chunks.retain { x => x.time + 2 >= now }
+    if res.secondary || me == 0 || q.voice == 0 || q.op != "poll" || member(res.world,me).talking != q.voice { return }
+    let sound = q.extra.len() > 0 && q.extra.len() <= FRAME*12 && q.extra.len()%(FRAME*2) == 0 && std.enc.is_lower_hex(q.extra)
+    if (q.media.len() > 0 || sound) && q.media.len() <= 393216 && (q.media == "" || std.enc.is_lower_hex(q.media)) &&
+        ((q.kind == "voice" && q.media.len() <= FRAME*12 && q.media.len()%(FRAME*2) == 0) || q.kind == "camera" || q.kind == "screen") {
+        live.chunks.push(Chunk {id: live.next,user: me,room: q.voice,epoch: q.epoch,time: now,kind: q.kind.clone(),audio: if sound && q.kind != "voice" { q.extra.clone() } else { "" },data: q.media.clone()})
+        live.next += 1
+    }
+    if live.chunks.len() > 96 { live.chunks = live.chunks.slice(live.chunks.len()-96,live.chunks.len()) }
+    let budget: u64 = 0
+    for x in live.chunks {
+        if x.id > q.cursor && x.room == q.voice && x.user != me && member(res.world,x.user).talking == q.voice {
+            if budget + (x.data.len()+x.audio.len()) > 1800000 { break }
+            res.frames.push(x.clone())
+            budget += (x.data.len()+x.audio.len())
+        }
+    }
+}

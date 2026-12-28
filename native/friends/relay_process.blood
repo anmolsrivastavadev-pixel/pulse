@@ -1,0 +1,39 @@
+namespace pulse
+
+// A dedicated OpenSSH process with no agent, identity, password or user
+// configuration. Only the friends listener is forwarded. Keep the host key
+// database private to this app and require a match on subsequent launches.
+fn relay_command(root: str) -> std.sys.Command {
+    let cmd = std.sys.command("/usr/bin/ssh")
+    cmd.cwd = root.clone()
+    cmd.args = ["-F","/dev/null","-T","-o","BatchMode=yes","-o","ConnectTimeout=10",
+        "-o","IdentityAgent=none","-o","IdentitiesOnly=yes","-o","PubkeyAuthentication=no",
+        "-o","ServerAliveInterval=35","-o","ServerAliveCountMax=3","-o","StrictHostKeyChecking=accept-new",
+        "-o","UserKnownHostsFile=./relay_hosts","-o","ExitOnForwardFailure=yes","-R","80:$LOCAL","nokey@localhost.run"]
+    move cmd
+}
+fn acceptable_domain(host: str) -> bool {
+    if host.len() > 110 { return false }
+    let suffix = if host.ends_with(".app.lhr.life") { ".app.lhr.life" }
+        else if host.ends_with(".lhr.life") { ".lhr.life" }
+        else if host.ends_with(".localhost.run") { ".localhost.run" }
+        else { return false }
+    if host.len() <= suffix.len()+2 { return false }
+    for ch in host[0..host.len()-suffix.len()].chars() {
+        if !(ch >= 97 && ch <= 122) && !(ch >= 48 && ch <= 57) && ch != 45 { return false }
+    }
+    true
+}
+fn relay_host(log: str) -> str {
+    let result = ""
+    for line in log.lines() {
+        if !line.contains("tunneled with tls termination, https://") { continue }
+        for part in line.split(" ") {
+            let item = part.trim()
+            if !item.starts_with("https://") || item.len() < 11 { continue }
+            let host = item[8..item.len()].clone()
+            if acceptable_domain(host) && line.trim().starts_with("$host tunneled with tls termination, https://$host") { result = host.clone() }
+        }
+    }
+    result
+}

@@ -1,0 +1,54 @@
+namespace pulse_android
+
+fn show(env: JniEnv,activity: JObject) needs {std.Unsafe,JniCall} fails {JniError} {
+    let w = find_class(env,"android/webkit/WebView")?
+    let a = find_class(env,"android/app/Activity")?
+    let client = find_class(env,"android/webkit/WebViewClient")?
+    // Return drawing and input to the Java view hierarchy before the window attaches.
+    let window_cls = find_class(env,"android/view/Window")?
+    let window = call_object_method_a(env,activity,get_method_id(env,a,"getWindow","()Landroid/view/Window;")?,[])?
+    let take_surface = get_method_id(env,window_cls,"takeSurface","(Landroid/view/SurfaceHolder$$Callback2;)V")?
+    let take_input = get_method_id(env,window_cls,"takeInputQueue","(Landroid/view/InputQueue$$Callback;)V")?
+    call_void_method_a(env,window,take_surface,[JValue.null()])?
+    call_void_method_a(env,window,take_input,[JValue.null()])?
+    let create = get_method_id(env,w,"<init>","(Landroid/content/Context;)V")?
+    let view = new_object_a(env,w,create,[JValue.from_obj(activity)])?
+    let init = get_method_id(env,client,"<init>","()V")?
+    let handler = new_object_a(env,client,init,[])?
+    let attach = get_method_id(env,w,"setWebViewClient","(Landroid/webkit/WebViewClient;)V")?
+    call_void_method_a(env,view,attach,[JValue.from_obj(handler)])?
+    let set = get_method_id(env,a,"setContentView","(Landroid/view/View;)V")?
+    call_void_method_a(env,activity,set,[JValue.from_obj(view)])?
+    let url = new_string_utf(env,"http://127.0.0.1:48732/")?.as_object()
+    let intent = call_object_method_a(env,activity,get_method_id(env,a,"getIntent","()Landroid/content/Intent;")?,[])?
+    let intent_cls = find_class(env,"android/content/Intent")?
+    let extra = get_method_id(env,intent_cls,"getStringExtra","(Ljava/lang/String;)Ljava/lang/String;")?
+    let name = new_string_utf(env,"host")?
+    let target = call_object_method_a(env,intent,extra,[JValue.from_obj(name.as_object())])?
+    if target.is_null() {
+        let shared = new_string_utf(env,"android.intent.extra.TEXT")?
+        target = call_object_method_a(env,intent,extra,[JValue.from_obj(shared.as_object())])?
+    }
+    if !target.is_null() {
+        let text = find_class(env,"java/lang/String")?
+        let prefix = get_method_id(env,text,"startsWith","(Ljava/lang/String;)Z")?
+        let https = new_string_utf(env,"https://")?
+        if call_boolean_method_a(env,target,prefix,[JValue.from_obj(https.as_object())])? { url = target }
+    }
+    let title = get_method_id(env,a,"setTitle","(Ljava/lang/CharSequence;)V")?
+    call_void_method_a(env,activity,title,[JValue.from_obj(url)])?
+    let load = get_method_id(env,w,"loadUrl","(Ljava/lang/String;)V")?
+    call_void_method_a(env,view,load,[JValue.from_obj(url)])?
+}
+
+// ANativeActivity is provided by Android. This entry runs on the UI thread.
+@export("ANativeActivity_onCreate")
+pub fn launch(activity: u64,_saved: u64,_size: u64) {
+    provide {std.Unsafe} { provide {JniCall} {
+        if activity == 0 { return }
+        let env = JniEnv.from_raw(std.ffi.Ptr.from_raw<u64>(activity+16).read())
+        let obj = JObject.from_raw(std.ffi.Ptr.from_raw<u64>(activity+24).read())
+        if (try show(env,obj)) is .Err(_) { let _ = try exception_clear(env) }
+    } }
+}
+pub fn main() -> u8 { 0 }

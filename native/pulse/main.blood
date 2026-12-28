@@ -1,0 +1,286 @@
+namespace pulse
+
+@derive(std.Json)
+pub struct Account { name: str, key: str, addr: str, vault: str = "" }
+@derive(std.Json)
+pub struct Prefs { accounts: Vec<Account> = [], theme: u64 = 0, alerts: bool = false, compact: bool = false }
+pub enum Msg {
+    Tick, Draft(str), Field(str), Second(str), Search(str)
+    Action { op: str, id: u64 }
+}
+pub struct State {
+    gaming: bool = false, game: str = "", fresh_snapshot: bool = false, dm_key: str = "", tried: str = ""
+    path: str, ca: str = "", prefs: Prefs = Prefs {}, addr: str = LOCAL, key: str = ""
+    data: Response = Response {}, draft: str = "", field: str = "", second: str = ""
+    note: str = "", page: str = "", query: str = "", selected: u64 = 0
+    edit: u64 = 0, reply: u64 = 0, focus: u64 = 0, tint: u64 = 0
+    people: bool = true, pins: bool = false, timer: bool = false
+    voice: u64 = 0, before: u64 = 0, typed: u64 = 0, offline: bool = false
+    mode: str = "", cursor: u64 = 0
+    seen: Map<u64,u64> = Map.new(), editing_search: bool = false
+    immediate: bool = false, limit: u64 = 7, code: str = "", expiry: u64 = 0, unread: u64 = 0, emoji: bool = false
+}
+fn act(op: str, id: u64 = 0) -> Msg { .Action {op: op.clone(),id} }
+fn prefs(mut s: State) needs {std.sys.Fs} {
+    if !save(s.path,std.json.encode(s.prefs)) { s.note = "Could not save this profile on disk." }
+}
+fn clear_panel(mut s: State) {
+    s.page = ""; s.code = ""; s.emoji = false; s.field = ""; s.second = ""; s.focus = 0; s.note = ""; s.selected = 0
+}
+fn reset_room(mut s: State) {
+    clear_panel(mut s)
+    s.pins = false; s.query = ""; s.editing_search = false; s.reply = 0; s.edit = 0; s.draft = ""; s.before = 0; s.limit = 7
+}
+fn sync(mut s: State, move q: Request) -> bool needs {std.sys.Net,std.sys.Clock,std.sys.Random} {
+    q.key = s.key.clone()
+    if q.room == 0 { q.room = s.data.room }
+    q.voice = s.voice
+    if s.gaming { q.game = s.game.clone() }
+    q.before = s.before
+    if q.op == "poll" && q.room == s.data.room { if room_at(s.data.world,s.data.room).seal == "" { q.query = s.query.clone() }; q.pins = s.pins }
+    q.typing = q.op == "poll" && !s.draft.is_empty() && seconds() < s.typed + 4
+    let res = exchange(s.addr,q,s.ca)
+    if !res.error.is_empty() {
+        s.offline = res.me == 0
+        s.note = res.error.clone()
+        return false
+    }
+    if s.offline { s.note = "" }
+    s.offline = false
+    if res.room != s.data.room { reset_room(mut s) }
+    if s.data.me == 0 { s.seen = Map.new(); for room in res.world.rooms { s.seen.insert(room.id,room.latest) } }
+    if s.before == 0 && s.query == "" && !s.pins { s.seen.insert(res.room,room_at(res.world,res.room).latest) }
+    s.fresh_snapshot = true
+    s.data = move res
+    true
+}
+fn submit(mut s: State, mut c: ui.Cmds<Msg>) needs {std.sys.Net,std.sys.Clock,std.sys.Fs,std.sys.Random} {
+    if s.data.me == 0 {
+        if s.page == "host" {
+            let addr = s.field.trim()
+            let (_name,ip) = split_endpoint(addr)
+            if (try std.sys.SocketAddr.parse(ip)) is .Err(_) { s.note = "Use loopback or tls://name@IP:port."; return }
+            s.addr = addr.clone(); clear_panel(mut s); return
+        }
+        if s.page == "import" {
+            let secret = lower(s.field.trim())
+            if secret.len() != 64 || !std.enc.is_lower_hex(secret) { s.note = "Enter the 64-character profile key."; return }
+            s.key = secret.clone()
+            if !sync(mut s,Request {}) { s.key = ""; return }
+            if s.data.secondary { s.key = ""; s.data = Response {}; s.note = "Use a primary profile key."; return }
+            let name = member(s.data.world,s.data.me).name.clone()
+            clear_panel(mut s)
+            for account in s.prefs.accounts { if account.addr == s.addr && account.name == name { return } }
+            s.prefs.accounts.push(Account {name: move name,key: s.key.clone(),addr: s.addr.clone()})
+            prefs(mut s)
+            return
+        }
+        if !valid(s.field,22) { s.note = "Choose a display name to continue."; return }
+        let raw = std.sys.Random.bytes(32) ?? return
+        s.key = std.enc.hex_str(raw)
+        if sync(mut s,Request {op: "register",body: s.field.trim()}) {
+            s.prefs.accounts.push(Account {name: member(s.data.world,s.data.me).name,key: s.key.clone(),addr: s.addr.clone()})
+            prefs(mut s)
+        }
+        return
+    }
+    if s.page == "filter" || s.page == "category" || s.page == "profile" || s.page == "thread" || s.page == "create" || s.page == "join" || s.page == "channel" {
+        s.before = 0
+        if sync(mut s,Request {op: s.page.clone(),body: s.field.clone(),extra: s.second.clone(),target: if s.page == "thread" { s.focus } else { s.tint }}) { clear_panel(mut s) }
+        return
+    }
+    if s.page == "sealed" { return }
+    if s.editing_search { let _ = sync(mut s,Request {}); return }
+    if s.page != "" || s.draft.trim().is_empty() { return }
+    let outgoing = s.draft.trim()
+    let room = room_at(s.data.world,s.data.room)
+    if room.seal != "" {
+        if digest(s.dm_key) != room.seal { s.note = "Unlock this chat with the lock button."; return }
+        outgoing = wrap_dm(s.dm_key,room.id,s.data.me,outgoing)
+        if outgoing == "" { s.note = "Cannot encrypt. Check that the message fits 1170 bytes."; return }
+    }
+    let editing = s.edit > 0
+    s.before = 0
+    if sync(mut s,Request {op: if editing { "edit" } else { "send" },body: outgoing.clone(),target: if editing { s.edit } else { s.reply }}) {
+        s.draft = ""; s.reply = 0; s.edit = 0; s.selected = 0; s.emoji = false; s.query = ""; s.pins = false; s.limit = 7
+        c.focus(ui.key("main").child("thread").child("bottom").child("composebar").child("compose"))
+    }
+}
+fn attach(mut s: State) needs {ui.desktop.Host,std.sys.Net,std.sys.Clock,std.sys.Fs,std.sys.Random} {
+    let .Some(paths) = ui.desktop.open_files(ui.desktop.OpenFileOptions {title: .Some("Share a file up to 4 MiB")}) ?? .None else { return }
+    if paths.len() == 0 { return }
+    let path = paths[0]
+    let name = std.path.file_name(path) ?? "Attachment"
+    let fd = std.sys.Fs.open(path,.Read) ?? return
+    let n = std.sys.Fs.size(fd) ?? 0
+    if (try std.sys.Fs.close(move fd)) is .Err(_) { s.note = "Could not close file."; return }
+    if n == 0 || n > 4194304 { s.note = "Choose a nonempty file up to 4 MiB."; return }
+    let bytes = std.sys.Fs.read(path) ?? return
+    s.before = 0
+    let _ = sync(mut s,Request {op: "send",body: name.clone(),file: std.enc.hex_str(bytes)})
+}
+fn download(mut s: State,id: u64) needs {ui.desktop.Host,std.sys.Net,std.sys.Clock,std.sys.Fs,std.sys.Random} {
+    let name = "Attachment"
+    for p in s.data.world.posts { if p.id == id { name = p.body.replace("/","-").replace(":","-") } }
+    let .Some(path) = ui.desktop.save_file(ui.desktop.SaveFileOptions {default_name: .Some(name)}) ?? .None else { return }
+    if sync(mut s,Request {op: "download",target: id}) {
+        let bytes = std.enc.hex_decode_vec(s.data.payload) ?? return
+        if (try std.sys.Fs.write_atomic(path,bytes)) is .Err(_) { s.note = "Unable to save file." } else { s.note = "Attachment saved." }
+    }
+}
+fn handle(mut s: State,op: str,id: u64,mut c: ui.Cmds<Msg>) needs {ui.desktop.CredentialHost,ui.desktop.Host,std.sys.Net,std.sys.Clock,std.sys.Fs,std.sys.Random} {
+    s.note = ""
+    match op {
+        "submit" => { if s.page == "sealed" { unlock_dm(mut s) } else { submit(mut s,mut c) } }
+        "new_private" => private_chat(mut s)
+        "gaming" => { s.gaming = !s.gaming; s.game = ""; s.immediate = true }
+        "compact" => { s.prefs.compact = !s.prefs.compact; prefs(mut s) }
+        "alerts" => { s.prefs.alerts = !s.prefs.alerts; prefs(mut s) }
+        "emojis" => s.emoji = !s.emoji
+        "emoji" => { s.draft.push(emote(id)); s.emoji = false; s.editing_search = false }
+        "mention" => {
+            let p = member(s.data.world,id)
+            clear_panel(mut s); s.draft.push("@${p.name} "); s.editing_search = false
+        }
+        "vault" => {
+            for i in 0..s.prefs.accounts.len() {
+                if s.prefs.accounts[i].key == s.key && s.prefs.accounts[i].addr == s.addr {
+                    if secure_profile(mut s.prefs.accounts[i]) {
+                        s.note = "Profile key saved in Keychain."
+                        prefs(mut s)
+                    } else { s.note = "Keychain unavailable. Profile storage unchanged." }
+                    break
+                }
+            }
+        }
+        "pair" => {
+            let raw = std.sys.Random.bytes(12) ?? return
+            let code = std.enc.hex_str(raw)
+            if sync(mut s,Request {op: "pair",body: code.clone()}) {
+                clear_panel(mut s)
+                s.code = code.clone(); s.expiry = s.data.now+300; s.page = "devices"
+            }
+        }
+        "unlink" => {
+            if sync(mut s,Request {op: "unlink"}) { s.code = ""; s.note = "All linked sessions and codes revoked." }
+        }
+        "browser" => {
+            if (try ui.desktop.open_url(browser_address(s.addr))) is .Err(_) { s.note = "Unable to open the host. Check its browser address." }
+        }
+        "import" => { clear_panel(mut s); s.page = "import" }
+        "host" => { s.page = "host"; s.field = s.addr.clone() }
+        "login" => {
+            let a = s.prefs.accounts[id].clone()
+            s.key = account_secret(a)
+            if s.key == "" { s.note = "Cannot read this profile from Keychain."; return }
+            s.addr = a.addr.clone()
+            let _ = sync(mut s,Request {})
+        }
+        "logout" => {
+            s.voice = 0
+            let _ = sync(mut s,Request {op: "bye"})
+            s.game = ""; s.gaming = false; s.dm_key = ""; s.tried = ""; s.key = ""; s.data = Response {}; reset_room(mut s); s.unread = 0; let _ = try ui.desktop.set_dock_badge(.None)
+        }
+        "close" => { clear_panel(mut s); s.reply = 0; if s.edit != 0 { s.draft = ""; s.edit = 0 } }
+        "profile" => {
+            let p = member(s.data.world,s.data.me)
+            s.field = p.bio.clone(); s.second = p.status.clone(); s.tint = p.tint; s.page = "profile"
+        }
+        "tint" => s.tint = id
+        "theme" => { s.prefs.theme = id; prefs(mut s) }
+        "people" => s.people = !s.people
+        "pins" => { s.pins = !s.pins; s.before = 0; s.limit = if s.pins { 60 } else { 7 }; let _ = sync(mut s,Request {}) }
+        "select" => s.selected = if s.selected == id { 0 } else { id }
+        "reply" => { s.reply = id; s.edit = 0; s.selected = 0; c.focus(ui.key("main").child("thread").child("bottom").child("composebar").child("compose")) }
+        "edit" => {
+            for p in s.data.world.posts { if p.id == id { s.draft = p.body.clone() } }
+            s.edit = id; s.reply = 0; s.selected = 0; c.focus(ui.key("main").child("thread").child("bottom").child("composebar").child("compose"))
+        }
+        "room" => {
+            s.before = 0
+            if sync(mut s,Request {room: id}) { clear_panel(mut s) }
+        }
+        "earlier" => {
+            if s.data.world.posts.len() > 0 { s.before = s.data.world.posts[0].id; s.limit = 60; let _ = sync(mut s,Request {}) }
+        }
+        "more" => s.limit = 60
+        "latest" => { s.before = 0; s.query = ""; s.pins = false; s.editing_search = false; s.limit = 7; let _ = sync(mut s,Request {}) }
+        "call" => { s.voice = if s.voice == 0 { s.data.room } else { 0 } }
+        "voice" | "screen" | "camera" => { if s.voice != 0 { s.mode = if s.mode == op { "" } else { op.clone() } } }
+        "attach" => attach(mut s)
+        "download" => download(mut s,id)
+        "category" => { clear_panel(mut s); s.field = room_at(s.data.world,s.data.room).category.clone(); s.page = "category" }
+        "filter" => { clear_panel(mut s); s.field = space_at(s.data.world,room_at(s.data.world,s.data.room).space).filter.clone(); s.page = "filter" }
+        "practice" | "slow" | "resume" | "timeout" | "report" | "resolve" | "rotate" | "dm" | "group" | "kick" | "ban" | "unban" | "block" | "lock" | "role" | "friend" | "pin" | "delete" | "react" => {
+            if op == "practice" || op == "dm" || op == "group" { s.before = 0 }
+            if sync(mut s,Request {op: op.clone(),target: id}) {
+                clear_panel(mut s)
+                if op == "report" { s.note = "Report sent to moderators." }
+                if op == "slow" || op == "resolve" { s.page = "manage" }
+                if op == "rotate" { s.page = "invite" }
+            }
+        }
+        _ => { clear_panel(mut s); s.page = op.clone(); s.focus = id }
+    }
+}
+fn update(mut s: State,move msg: Msg,mut c: ui.Cmds<Msg>) needs {ui.desktop.CredentialHost,ui.desktop.Host,std.sys.Net,std.sys.Clock,std.sys.Fs,std.sys.Random} {
+    match move msg {
+        .Tick => {
+            s.timer = false
+            if s.data.me != 0 { refresh(mut s) }
+        }
+        .Draft(t) => { if s.draft.is_empty() || t.is_empty() { s.immediate = true }; s.editing_search = false; s.draft = move t; s.typed = seconds() }
+        .Field(t) => s.field = move t
+        .Second(t) => s.second = move t
+        .Search(t) => { s.immediate = true; s.query = move t; s.limit = if s.query == "" { 7 } else { 60 }; s.before = 0; s.editing_search = !s.query.is_empty() }
+        .Action {op,id} => handle(mut s,op,id,mut c)
+    }
+    if !s.timer && s.data.me != 0 { c.after(std.time.millis(if s.offline { 3500 } else { 130 }),.Tick); s.timer = true }
+}
+fn window(root: str,addr: str) -> u8 needs {ui.desktop.CredentialHost,AV,AQ,std.Unsafe,std.sys.Process,ui.WindowHost,ui.desktop.Host,std.sys.Net,std.sys.Clock,std.sys.Fs,std.sys.Random} {
+    let path = "$root/profiles.json"
+    let raw = std.sys.Fs.read_text(path) ?? ""
+    let cfg = std.json.decode<Prefs>(raw) ?? Prefs {}
+    let ca = std.sys.Fs.read_text("$root/ca.pem") ?? ""
+    let state = State {ca: move ca,path: path.clone(),prefs: move cfg,addr: addr.clone()}
+    let proc = Devices {}
+    defer shutdown(move proc)
+    ui.app.run("Pulse",1180.0,760.0,move state,draw,{mut s,move m,mut c => { device_event(mut s,mut proc,move m,mut c) }})
+}
+
+pub fn main() -> u8 {
+    provide { ui.desktop.KeychainSys, ui.desktop.CredentialHost.Live, AV, AQ, std.Unsafe, std.sys.Host, ui.desktop.DesktopSys, ui.desktop.Host.Live, ui.WindowHost, std.sys.Threads.Live } {
+        let args = std.os.args()
+        let root = std.sys.Env.var("PULSE_HOME") ?? "${std.sys.Env.var("HOME") ?? "."}/Library/Application Support/Pulse"
+        if (try std.sys.Fs.make_dir_all(root)) is .Err(_) { return 1 }
+        if args.len() == 1 && args[0] == "--stage-update" { return stage_release(root) }
+        if !(args.len() > 0 && args[0].starts_with("--")) && (std.sys.Fs.exists("$root/update.pub") ?? false) { let _ = stage_release(root) }
+        if args.len() == 1 && args[0] == "--deliver" { return deliver(root) }
+        if args.len() > 0 && (args[0] == "--backup" || args[0] == "--restore") {
+            if args.len() != 2 { std.sys.Stdio.eprintln("Supply one archive path."); return 20 }
+            return maintenance(root,args[0],args[1])
+        }
+        let path = "$root/server.json"
+        if args.len() > 1 && args[0] == "--connect" { return window(root,args[1]) }
+        let stop = std.sync.Channel.new<u8>(1)
+        if args.len() > 0 && args[0] == "--serve" {
+            defer std.sync.Channel.release(move stop)
+            return serve(if args.len() > 1 { args[1].clone() } else { LOCAL },path,stop)
+        }
+        let control = stop.sink()
+        defer std.sync.Sink.release(move control)
+        let handle = match std.sys.Thread.spawn(Start {path: move path,stop: move stop},{ move input => worker(move input) }) {
+            .Ok(h) => h
+            .Err(e) => {
+                let std.sys.Thread.SpawnError {arg,error} = move e
+                let Start {path,stop} = move arg
+                std.sync.Channel.release(move stop)
+                return 8
+            }
+        }
+        let code = window(root,LOCAL)
+        control.close()
+        let _ = std.sys.Thread.join(move handle)
+        code
+    }
+}

@@ -1,0 +1,110 @@
+namespace pulse
+
+const LOCAL: str = "127.0.0.1:48732"
+
+fn seconds() -> u64 needs { std.sys.Clock } { (std.sys.Clock.wall().ns / 1000000000).to_u64() }
+fn pause(ms: i64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.millis(ms)) }
+fn save(path: str, data: str) -> bool needs {std.sys.Fs} {
+    let f = std.sys.AtomicFile.create(path,384) ?? return false
+    if (try f.write_all(data)) is .Err(_) { std.sys.AtomicFile.abort(move f); return false }
+    (try std.sys.AtomicFile.commit(move f)) is .Ok(_)
+}
+
+// One bounded newline-delimited JSON request per TCP connection.
+fn read_line(fd: std.os.Fd, cap: u64) -> str needs {std.sys.Net,std.sys.Clock} {
+    let data = std.bytes.Bytes.new()
+    let start = std.sys.Clock.now()
+    while data.len() < cap && std.sys.Clock.now() - start < 1500000000 {
+        match try std.sys.Net.recv_upto(fd,mut data,65536) {
+            .Ok(n) => {
+                if n == 0 { return "" }
+                if complete(data) { return data.to_str() ?? "" }
+            }
+            .Err(e) => { if !(e.kind is .WouldBlock) { return "" }; pause(1) }
+        }
+    }
+    ""
+}
+fn write_line(fd: std.os.Fd, line: str) -> bool needs {std.sys.Net,std.sys.Clock} {
+    let data = std.bytes.Bytes.new()
+    data.push_str(line)
+    
+    let pos: u64 = 0
+    let start = std.sys.Clock.now()
+    while pos < data.len() && std.sys.Clock.now() - start < 1200000000 {
+        match try std.sys.Net.send_from(fd,data,pos) {
+            .Ok(n) => { if n == 0 { return false }; pos += n }
+            .Err(e) => { if !(e.kind is .WouldBlock) { return false }; pause(1) }
+        }
+    }
+    pos == data.len()
+}
+
+fn exchange(addr: str, q: Request,ca: str = "") -> Response needs {std.sys.Net,std.sys.Clock,std.sys.Random} {
+    let (name,ip) = split_endpoint(addr)
+    if ip.is_empty() { return Response {error: "Remote connections require TLS."} }
+    let a = std.sys.SocketAddr.parse(ip) ?? return Response {error: "Use an IP address and port."}
+    if name != "" { return tls_request(name,a,ca,q) }
+    let fd = std.sys.Net.connect(a,.Some(std.os.Timespec {sec: 1,nsec: 0})) ?? return Response {error: "Server offline. Check your connection."}
+    defer { let _ = try std.sys.Net.close(move fd) }
+    if (try std.sys.Net.set_nonblocking(fd,true)) is .Err(_) { return Response {error: "Could not configure connection."} }
+    if !write_line(fd,"${std.json.encode(q)}\n") { return Response {error: "Could not send request."} }
+    let data = read_line(fd,12000000)
+    std.json.decode<Response>(data) ?? Response {error: "Incomplete response. Check the server."}
+}
+fn route(mut h: Runtime,raw: str,secure: bool) -> str needs {std.sys.Clock,std.sys.Fs,std.sys.Random} {
+    h.requests += 1
+    if raw.starts_with("GET ") || raw.starts_with("POST ") { return web(mut h,raw,secure) }
+    let q = std.json.decode<Request>(raw) ?? return ""
+    let res = service(mut h,q)
+    "${std.json.encode(res)}\n"
+}
+
+fn finish(move h: Runtime) needs {std.sys.Fs} {
+    let Runtime {root: _,requests: _,started: _,db,store: _,media: _,rates: _,reg_at: _,reg_count: _} = move h
+    kv.KvDb.close_quiet(move db)
+}
+fn serve(addr: str, path: str, stop: std.sync.Channel<u8>) -> u8 needs {std.sys.Net,std.sys.Clock,std.sys.Fs,std.sys.Stdio,std.sys.Random} {
+    let (name,ip) = split_endpoint(addr)
+    if ip == "" { std.sys.Stdio.eprintln("Remote listeners require tls://hostname@ip:port"); return 2 }
+    let dir = std.path.parent(path) ?? "."
+    let ident: Option<tls.TlsServer> = if name != "" { identity(dir,name) } else { .None }
+    defer dispose_id(move ident)
+    if name != "" && ident.is_none() { std.sys.Stdio.eprintln("Cannot load chain.pem and key.pem"); return 9 }
+    let a = std.sys.SocketAddr.parse(ip) ?? return 2
+    let listener = std.sys.Net.listen(a,std.sys.ListenOptions {}) ?? return 3
+    defer { let _ = try std.sys.Net.close(move listener) }
+    let location = "$dir/pulse.db"
+    if !(std.sys.Fs.exists(location) ?? true) {
+        if (try std.sys.Fs.create_dir_mode(location,448)) is .Err(_) { return 4 }
+    }
+    let db = kv.KvDb.open(location) ?? return 4
+    let .Some(d) = restore(mut db,path) else { kv.KvDb.close_quiet(move db); return 5 }
+    for i in 0..d.world.users.len() { d.world.users[i].seen = 0; d.world.users[i].talking = 0; d.world.users[i].typing = 0 }
+    for post in d.world.posts {
+        for i in 0..d.world.rooms.len() {
+            if d.world.rooms[i].id == post.room && d.world.rooms[i].latest < post.id { d.world.rooms[i].latest = post.id }
+        }
+    }
+    let hub = Runtime {root: dir.clone(),started: seconds(),db: move db,store: move d}
+    defer finish(move hub)
+    std.sys.Stdio.eprintln("Pulse listening on $addr")
+    if (try std.sys.Net.set_nonblocking(listener,true)) is .Err(_) { return 6 }
+    let queue = std.sync.Channel.new<Peer>(64)
+    defer queue.close_drain {move p => close_peer(move p) }
+    while !stop.is_closed() {
+        advance(mut hub,queue)
+        match try std.sys.Net.accept(listener) {
+            .Ok(fd) => enroll(queue,move fd,ident)
+            .Err(e) => { if !(e.kind is .WouldBlock) { return 7 }; pause(if queue.len() > 0 { 2 } else { 4 }) }
+        }
+    }
+    0
+}
+
+linear struct Start { path: str, stop: std.sync.Channel<u8> }
+fn worker(move input: Start) -> u8 needs {std.sys.Net,std.sys.Clock,std.sys.Fs,std.sys.Stdio,std.sys.Random} {
+    let Start {path,stop} = move input
+    defer std.sync.Channel.release(move stop)
+    serve(LOCAL,path,stop)
+}

@@ -1,0 +1,14 @@
+node_modules/
+.blood/
+.DS_Store
+.env*
+*.pem
+*.key
+*.db/
+*.log
+*.ticket
+*.zip
+invite.txt
+profiles.json
+server.json
+test-results/

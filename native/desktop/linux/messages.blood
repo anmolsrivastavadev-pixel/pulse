@@ -1,0 +1,51 @@
+namespace pulse
+@derive(std.Json)
+pub struct Person {
+    id: u64 = 0, name: str = "", bio: str = "", status: str = "", tint: u64 = 0
+    game: str = "", seen: u64 = 0, talking: u64 = 0, typing: u64 = 0, typed: u64 = 0, call_at: u64 = 0
+}
+@derive(std.Json)
+pub struct Shortcut { name: str, reply: str }
+@derive(std.Json)
+pub struct Room {
+    seal: str = "", slow: bool = false, category: str = ""
+    id: u64 = 0, space: u64 = 0, title: str = "", people: Vec<u64> = [], latest: u64 = 0, locked: bool = false, parent: u64 = 0
+}
+@derive(std.Json)
+pub struct Post {
+    id: u64 = 0, room: u64 = 0, author: u64 = 0, body: str = "", time: u64 = 0
+    edited: bool = false, pinned: bool = false, hearts: Vec<u64> = []
+    reply: u64 = 0, file: str = ""
+}
+@derive(std.Json)
+pub struct Request {
+    key: str = "", op: str = "poll", room: u64 = 0, target: u64 = 0
+    body: str = "", extra: str = "", file: str = "", voice: u64 = 0
+    typing: bool = false, before: u64 = 0, query: str = "", pins: bool = false
+    game: str = "", media: str = "", kind: str = "", cursor: u64 = 0, epoch: u64 = 0
+}
+fn member(w: World, id: u64) -> Person {
+    for p in w.users { if p.id == id { return p.clone() } }
+    Person {name: "Pulse", tint: 0}
+}
+fn room_at(w: World, id: u64) -> Room {
+    for r in w.rooms { if r.id == id { return r.clone() } }
+    Room {}
+}
+fn valid(t: str, n: u64) -> bool {
+    if t.trim() == "" || t.len() > n { return false }
+    for ch in t.chars() { if ch < 32 || ch == 127 { return false } }
+    true
+}
+fn title(w: World,r: Room,id: u64) -> str {
+    if r.space != 0 { return r.title.clone() }
+    if r.people.len() == 1 { return "Practice chat" }
+    let names: Vec<str> = []
+    for n in r.people { if n != id { names.push(member(w,n).name.clone()) } }
+    if r.seal != "" { return "🔒 ${std.text.join(names,", ")}" }
+    std.text.join(names,", ")
+}
+fn cut(t: str,n: u64) -> str {
+    if t.len() <= n { return t.clone() }
+    "${t[0..t.floor_char_boundary(n)]}…"
+}

@@ -1,0 +1,128 @@
+namespace pulse
+
+fn ask(mut d: Store,name: str,op: str,room: u64 = 2,body: str = "",target: u64 = 0) -> Response {
+    respond(mut d,Request {key: digest(name),op: op.clone(),body: body.clone(),room,target},1200)
+}
+fn fixture() -> Store {
+    let d = fresh()
+    for name in ["Mira","Kai","Lee"] { assert ask(mut d,name,"register",2,name).error == "" }
+    move d
+}
+test "auth requires the right key and a unique name" {
+    let d = fixture()
+    assert ask(mut d,"Pri","poll").me == 0
+    assert ask(mut d,"Pri","register",2,"kAI").me == 0
+    assert ask(mut d,"Kai","poll").me == 2
+    assert d.hashes.len() == 3
+}
+test "private spaces enforce invitations and moderator roles" {
+    let d = fixture()
+    let res = ask(mut d,"Mira","create",2,"Lab")
+    let room = res.room
+    let code = res.world.spaces[1].invite.clone()
+    assert ask(mut d,"Kai","poll",room).room == 2
+    assert ask(mut d,"Kai","send",room,"x").error != ""
+    assert ask(mut d,"Kai","join",2,code).room == room
+    assert ask(mut d,"Kai","channel",room,"news").error != ""
+    assert ask(mut d,"Mira","role",room,"",2).error == ""
+    assert ask(mut d,"Kai","channel",room,"news").room != room
+    assert ask(mut d,"Lee","poll").world.spaces.len() == 1
+}
+test "direct and group chats are isolated" {
+    let d = fixture()
+    let room = ask(mut d,"Kai","dm",2,"",1).room
+    let sent = ask(mut d,"Mira","send",room,"hello")
+    assert sent.world.posts.len() == 1
+    assert ask(mut d,"Kai","poll",room).world.posts[0].body == "hello"
+    assert ask(mut d,"Lee","poll",room).world.posts.len() == 0
+    assert ask(mut d,"Lee","edit",room,"no",sent.world.posts[0].id).error != ""
+    let group = ask(mut d,"Kai","group",room,"",3).room
+    assert group != room
+    assert ask(mut d,"Lee","poll",group).world.posts.len() == 0
+    assert ask(mut d,"Lee","send",group,"hey").error == ""
+    assert ask(mut d,"Mira","poll",group).world.posts[0].body == "hey"
+}
+test "edit reaction pin delete and archive" {
+    let d = fixture()
+    let id = ask(mut d,"Kai","send",2,"hello").world.posts[0].id
+    assert ask(mut d,"Lee","edit",2,"x",id).error != ""
+    assert ask(mut d,"Kai","edit",2,"fixed",id).world.posts[0].edited
+    assert ask(mut d,"Mira","react",2,"",id).world.posts[0].hearts.len() == 1
+    assert ask(mut d,"Mira","pin",2,"",id).world.posts[0].pinned
+    let recovered = std.json.decode<Store>(std.json.encode(d)) ?? fresh()
+    assert recovered.world.posts[0].body == "fixed"
+    assert ask(mut d,"Lee","delete",2,"",id).error != ""
+    assert ask(mut d,"Mira","delete",2,"",id).world.posts.is_empty()
+}
+test "friend requests require both accounts" {
+    let d = fixture()
+    assert !ask(mut d,"Kai","friend",2,"",1).world.links[0].accepted
+    assert ask(mut d,"Lee","poll").world.links.is_empty()
+    assert ask(mut d,"Mira","friend",2,"",2).world.links[0].accepted
+    assert ask(mut d,"Kai","friend",2,"",1).world.links.is_empty()
+}
+test "media is available only in the joined room and is not persisted" {
+    let d = fixture()
+    let live = Relay {}
+    let room = ask(mut d,"Kai","dm",2,"",1).room
+    let send = Request {key: digest("Kai"),room,voice: room,kind: "camera",media: "11223344",epoch: 5}
+    let res = respond(mut d,send,1200)
+    relay(mut live,send,mut res)
+    assert live.chunks.len() == 1 && res.frames.is_empty()
+    for name in ["Mira","Lee"] {
+        let q = Request {key: digest(name),room,voice: room}
+        let reply = respond(mut d,q,1201)
+        relay(mut live,q,mut reply)
+        assert reply.frames.len() == (if name == "Mira" { 1 } else { 0 })
+    }
+    assert !std.json.encode(d).contains("11223344")
+    let late = Request {key: digest("Mira"),room,voice: room}
+    let reply = respond(mut d,late,1205)
+    relay(mut live,late,mut reply)
+    assert reply.frames.is_empty()
+}
+test "file bytes require authorized download" {
+    let d = fixture()
+    let room = ask(mut d,"Kai","dm",2,"",1).room
+    let res = respond(mut d,Request {key: digest("Kai"),room,op: "send",body: "note.txt",file: "70696e67"},1200)
+    assert res.world.posts[0].file == "attached"
+    let id = res.world.posts[0].id
+    assert ask(mut d,"Mira","download",room,"",id).payload == "70696e67"
+    assert ask(mut d,"Lee","download",room,"",id).payload == ""
+}
+test "history can page beyond the last 60 records" {
+    let d = fixture()
+    for i in 0..65u64 { add_post(mut d,2,1,"line $i",1200,0,"") }
+    let res = ask(mut d,"Kai","poll")
+    assert res.earlier && res.world.posts.len() == 60
+    let older = respond(mut d,Request {key: digest("Kai"),room: 2,before: res.world.posts[0].id},1200)
+    assert older.world.posts.len() == 5
+}
+
+
+test "moderators can add and remove a bot shortcut" {
+    let d = fixture()
+    assert ask(mut d,"Kai","send",2,"/teach rules Be kind").error != ""
+    assert ask(mut d,"Mira","send",2,"/teach rules Be kind").error == ""
+    let out = ask(mut d,"Kai","send",2,"/rules")
+    assert out.world.posts[1].body == "Be kind"
+    assert ask(mut d,"Mira","send",2,"/forget rules").world.spaces[0].shortcuts.is_empty()
+}
+
+test "kicking a member also revokes the old invite" {
+    let d = fixture()
+    let res = ask(mut d,"Mira","create",2,"Studio")
+    let code = res.world.spaces[1].invite.clone()
+    assert ask(mut d,"Kai","join",2,code).error == ""
+    assert ask(mut d,"Mira","kick",res.room,"",2).error == ""
+    assert ask(mut d,"Kai","join",2,code).error != ""
+    assert ask(mut d,"Kai","send",res.room,"blocked").error != ""
+}
+
+test "filtering precedes pagination" {
+    let d = fixture()
+    add_post(mut d,2,2,"old item",1200,0,"")
+    for i in 0..70u64 { add_post(mut d,2,1,"later $i",1200,0,"") }
+    let res = respond(mut d,Request {key: digest("Kai"),room: 2,query: "OLD"},1200)
+    assert res.world.posts.len() == 1 && !res.earlier
+}

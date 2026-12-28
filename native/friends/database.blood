@@ -1,0 +1,88 @@
+namespace pulse
+
+// Keep the directory, account hashes and room index in one small record.
+// Post keys sort by id. Only new, edited or removed posts enter the same WAL batch.
+fn post_key(id: u64) -> str { "post/${std.text.fmt_hex_u64(id,16)}" }
+fn commit_state(mut db: kv.KvDb,mut d: Store,old: Store,target: u64,initial: bool) -> bool needs {std.sys.Fs} {
+    let batch = kv.WriteBatch.new()
+    let posts = std.mem.take(mut d.world.posts)
+    batch.put("pulse/v1",std.json.encode(d))
+    let found = false
+    for p in posts {
+        if initial || p.id >= old.serial || p.id == target {
+            batch.put(post_key(p.id),std.json.encode(p))
+        }
+        if p.id == target { found = true }
+    }
+    if target > 0 && !found && !initial {
+        for p in old.world.posts { if p.id == target { batch.delete(post_key(target)); break } }
+    }
+    d.world.posts = move posts
+    (try db.write_batch(batch)) is .Ok(_)
+}
+
+fn restore(mut db: kv.KvDb,legacy: str) -> Option<Store> needs {std.sys.Fs} {
+    let state = db.get("pulse/v1") ?? return .None
+    if move state is .Some(bytes) {
+        let raw = bytes.to_str() ?? return .None
+        let d = std.json.decode<Store>(raw) ?? return .None
+        let entries = db.scan_prefix("post/") ?? return .None
+        for row in entries {
+            let text = row.value.to_str() ?? return .None
+            let post = std.json.decode<Post>(text) ?? return .None
+            d.world.posts.push(move post)
+        }
+        return .Some(move d)
+    }
+    let d = fresh()
+    if std.sys.Fs.exists(legacy) ?? true {
+        let raw = std.sys.Fs.read_text(legacy) ?? return .None
+        d = std.json.decode<Store>(raw) ?? return .None
+    }
+    if !commit_state(mut db,mut d,Store {},0,true) { return .None }
+    .Some(move d)
+}
+
+@derive(Copy)
+struct Throttle { user: u64, at: u64, count: u64 }
+struct Runtime {
+    gate: Gate = Gate {}, root: str = "", requests: u64 = 0, started: u64 = 0
+    db: kv.KvDb, store: Store, media: Relay = Relay {}, rates: Vec<Throttle> = []
+    reg_at: u64 = 0, reg_count: u64 = 0
+}
+fn limited(mut h: Runtime,q: Request,now: u64) -> bool {
+    if q.op == "register" {
+        if h.reg_at + 60 <= now { h.reg_at = now; h.reg_count = 0 }
+        h.reg_count += 1
+        return h.reg_count > 12
+    }
+    if q.op == "poll" || q.op == "bye" { return false }
+    let user = find_id(h.store,q.key)
+    if user == 0 { user = linked_user(h.store,q.key,now) }
+    h.rates.retain { x => x.at + 10 > now }
+    for i in 0..h.rates.len() {
+        if h.rates[i].user == user {
+            h.rates[i].count += 1
+            return h.rates[i].count > 30
+        }
+    }
+    h.rates.push(Throttle {user,at: now,count: 1})
+    false
+}
+fn service(mut h: Runtime,q: Request) -> Response needs {std.sys.Clock,std.sys.Fs} {
+    let now = seconds()
+    if limited(mut h,q,now) { return Response {error: "Too many actions. Try again shortly."} }
+    if q.op == "poll" || q.op == "bye" || q.op == "download" {
+        let res = respond(mut h.store,q,now)
+        relay(mut h.media,q,mut res)
+        return move res
+    }
+    let pending = h.store.clone()
+    let res = respond(mut pending,q,now)
+    if res.error.is_empty() {
+        if !commit_state(mut h.db,mut pending,h.store,q.target,false) { return Response {error: "Database write failed. Check storage and restart the host."} }
+        if q.op == "send" || q.op == "unlink" || q.op == "end_session" { notify_changes(h.root,h.store,pending,now) }
+        h.store = move pending
+    }
+    move res
+}

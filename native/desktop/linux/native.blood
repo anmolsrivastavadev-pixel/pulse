@@ -1,0 +1,86 @@
+namespace pulse
+
+priv extern service Native {
+    fn init(argc: u64,argv: u64) -> i32 = "gtk_init_check"
+    fn window(kind: i32) -> u64 = "gtk_window_new"
+    fn retain(widget: u64) -> u64 = "g_object_ref"
+    fn release(widget: u64) = "g_object_unref"
+    fn title(widget: u64,text: std.ffi.CStr) = "gtk_window_set_title"
+    fn size(widget: u64,width: i32,height: i32) = "gtk_window_set_default_size"
+    fn border(widget: u64,n: u32) = "gtk_container_set_border_width"
+    fn box(dir: i32,gap: i32) -> u64 = "gtk_box_new"
+    fn pack(box: u64,child: u64,expand: i32,fill: i32,padding: u32) = "gtk_box_pack_start"
+    fn add(parent: u64,child: u64) = "gtk_container_add"
+    fn scroll(x: u64,y: u64) -> u64 = "gtk_scrolled_window_new"
+    fn label(text: std.ffi.CStr) -> u64 = "gtk_label_new"
+    fn left(widget: u64,value: f32) = "gtk_label_set_xalign"
+    fn set(widget: u64,text: std.ffi.CStr) = "gtk_label_set_text"
+    fn entry() -> u64 = "gtk_entry_new"
+    fn hint(widget: u64,text: std.ffi.CStr) = "gtk_entry_set_placeholder_text"
+    fn mask(widget: u64,flag: i32) = "gtk_entry_set_visibility"
+    fn change(widget: u64,text: std.ffi.CStr) = "gtk_entry_set_text"
+    fn value(widget: u64) -> u64 = "gtk_entry_get_text"
+    fn button(text: std.ffi.CStr) -> u64 = "gtk_toggle_button_new_with_label"
+    fn reset(widget: u64,flag: i32) = "gtk_toggle_button_set_active"
+    fn pressed(widget: u64) -> i32 = "gtk_toggle_button_get_active"
+    fn rename(widget: u64,text: std.ffi.CStr) = "gtk_button_set_label"
+    fn show(widget: u64) = "gtk_widget_show_all"
+    fn alive(widget: u64) -> i32 = "gtk_widget_get_visible"
+    fn pending() -> i32 = "gtk_events_pending"
+    fn poll(wait: i32) -> i32 = "gtk_main_iteration_do"
+}
+fn open_window() -> Option<Window> needs {Native} {
+    if Native.init(0,0) == 0 { return .None }
+    let frame = Native.window(0)
+    let _ = Native.retain(frame)
+    Native.title(frame,c"Pulse")
+    Native.size(frame,780,560)
+    Native.border(frame,18)
+    let layout = Native.box(1,12)
+    let top = Native.box(0,8)
+    let nav = Native.box(0,8)
+    let bottom = Native.box(0,8)
+    let scroll = Native.scroll(0,0)
+    let w = Window {frame,heading: Native.label(c"Pulse"),feed: Native.label(c""),compose: Native.entry(),password: Native.entry(),login: Native.button(c"Connect"),back: Native.button(c"Previous"),forward: Native.button(c"Next"),send: Native.button(c"Send"),status: Native.label(c"")}
+    Native.mask(w.password,0)
+    Native.hint(w.password,c"Profile key or link code")
+    Native.hint(w.compose,c"Message or link authenticator code")
+    Native.left(w.feed,0.0); Native.left(w.status,0.0); Native.left(w.heading,0.0)
+    Native.add(frame,layout)
+    Native.pack(layout,top,0,1,0); Native.pack(top,w.password,1,1,0); Native.pack(top,w.login,0,1,0)
+    Native.pack(layout,nav,0,1,0); Native.pack(nav,w.heading,1,1,0)
+    Native.pack(nav,w.back,0,1,0); Native.pack(nav,w.forward,0,1,0)
+    Native.add(scroll,w.feed); Native.pack(layout,scroll,1,1,0)
+    Native.pack(layout,bottom,0,1,0); Native.pack(bottom,w.compose,1,1,0); Native.pack(bottom,w.send,0,1,0)
+    Native.pack(layout,w.status,0,1,0); Native.show(frame)
+    .Some(move w)
+}
+fn dispose(w: Window) needs {Native} { Native.release(w.frame) }
+fn read(widget: u64) -> str needs {Native,std.Unsafe} {
+    let ptr = Native.value(widget)
+    let raw = std.bytes.Bytes.new()
+    for i: u64 in 0..4096 {
+        let x = std.ffi.Ptr.from_raw<u8>(ptr+i).read()
+        if x == 0 { return raw.to_str() ?? "" }
+        raw.push_bytes([x])
+    }
+    ""
+}
+fn put(widget: u64,value: str,kind: u64 = 0) needs {Native} {
+    provide {std.mem.Arena} {
+        let text = std.ffi.CStr.from_str(value) ?? c""
+        if kind == 1 { Native.change(widget,text) }
+        else if kind == 2 { Native.rename(widget,text) }
+        else { Native.set(widget,text) }
+    }
+}
+fn show_feed(widget: u64,value: str) needs {Native} { put(widget,value) }
+fn events(w: Window) -> u64 needs {Native} {
+    while Native.pending() != 0 { let _ = Native.poll(0) }
+    if Native.alive(w.frame) == 0 { return 9 }
+    let buttons = [w.login,w.back,w.forward,w.send]
+    for i: u64 in 0..4 {
+        if Native.pressed(buttons[i]) != 0 { Native.reset(buttons[i],0); return i+1 }
+    }
+    0
+}

@@ -1,0 +1,66 @@
+namespace pulse
+
+fn web_welcome(msg: str,invite: str = "") -> str {
+    let html = "<main class=signin><section class=card><b class=brand><i>▂▅█▄▆▂</i> Pulse</b><h1>Join the conversation</h1><p class=warning>${escape(msg)}</p>"
+    let hidden = "<input type=hidden name=invite value='${invite_code(invite)}'>"
+    if invite != "" { html.push("<p>Sign in or create a profile to accept your invitation.</p>") }
+    let email = "<input type=email name=email maxlength=254 autocomplete=username aria-label='Email address' placeholder='Email address'>"
+    let factor = "<input name=otp autocomplete=one-time-code inputmode=numeric maxlength=6 placeholder='Authenticator code if enabled' aria-label='Authenticator code'>"
+    let password = "<input type=password name=password minlength=15 maxlength=256 autocomplete=new-password aria-label='Choose a password' placeholder='Password · 15+ characters'>"
+    html.push("<form method=post action='/signup'>$hidden<label for=name>New here? Choose your display name</label><input id=name name=name maxlength=22 required autocomplete=off placeholder='Display name'><details><summary>Add password sign-in</summary><p><small>Optional. The address is a login name. Verify it later under Security. Keep your recovery key.</small></p>$email$password</details><button>Create a profile →</button></form>")
+    html.push("<details><summary>Sign in with email and password</summary><form method=post action='/login'>$hidden$email<input type=password name=password autocomplete=current-password required maxlength=256 placeholder='Password' aria-label='Password'>$factor<button>Sign in</button></form></details>")
+    html.push("<details><summary>Set or reset password with a key</summary><form method=post action='/recover'>$hidden<input type=password name=secret required minlength=64 maxlength=64 placeholder='Profile key' aria-label='Recovery key'>$email$password$factor<button>Update and sign out other browsers</button></form></details>")
+    html.push("<details><summary>Sign in with a profile key</summary><form method=post action='/login'>$hidden<input type=password name=secret autocomplete=current-password required minlength=64 maxlength=64 placeholder='64-character key' aria-label='Profile key'><label><input type=checkbox name=revoke value=yes> Sign out other browsers</label>$factor<button>Sign in</button></form></details>")
+    html.push("<details><summary>Link this device to a Mac</summary><p>Choose Link device in your Pulse profile. Codes expire in five minutes.</p><form method=post action='/link'>$hidden<input name=code required maxlength=24 autocomplete=off autocorrect=off autocapitalize=off spellcheck=false placeholder='24-character code' aria-label='Link code'>$factor<button>Link device</button></form></details><p><small>Browser sessions last 24 hours.</small></p></section></main>")
+    shell(html,false)
+}
+
+// Only an expiring credential goes into the browser cookie. The recovery
+// key is shown once on the registration response and never put in a URL.
+fn web_auth(mut h: Runtime,body: str,signup: bool,cookie: str,recover: bool = false) -> str needs {std.sys.Clock,std.sys.Fs,std.sys.Random} {
+    let now = seconds()
+    let rnd = std.sys.Random.bytes(32) ?? return page("503 Service Unavailable","No random source")
+    let key = if signup { std.enc.hex_str(rnd) } else { lower(param(body,"secret").trim()) }
+    let q = Request {op: if signup { "register" } else { "login" },key: key.clone(),body: param(body,"name")}
+    if limited(mut h,q,now) { return page("429 Too Many Requests",web_welcome("Try again shortly.")) }
+    let invite = invite_code(param(body,"invite"))
+    let dest = if invite == "" { "/?room=2" } else { "/invite?code=$invite" }
+    let email = param(body,"email")
+    let password = param(body,"password")
+    let d = h.store.clone()
+    if signup {
+        let e = register(mut d,q,now)
+        if e != "" { return page("409 Conflict",web_welcome(e,invite)) }
+    }
+    let id = if !signup && !recover && key == "" { password_user(d,email,password) }
+        else if key.len() == 64 { find_id(d,key) } else { 0 }
+    if id == 0 || !check_factor(mut d,id,param(body,"otp"),now) { return page("403 Forbidden",web_welcome("Sign-in failed. Check your credentials and authenticator code.",invite)) }
+    if recover || (signup && (password != "" || email != "")) {
+        let salt = std.sys.Random.bytes(16) ?? return page("503 Service Unavailable","No random source")
+        let error = set_password(mut d,id,email,password,std.enc.hex_str(salt))
+        if error != "" { return page("400 Bad Request",web_welcome(error,invite)) }
+    }
+    let token = std.sys.Random.bytes(32) ?? return page("503 Service Unavailable","No random source")
+    let session = std.enc.hex_str(token)
+    let revoke = recover || param(body,"revoke") == "yes"
+    d.devices.retain { x => x.expires > now && !(revoke && x.user == id) }
+    d.devices.push(Device {user: id,hash: digest(session),expires: now+86400,pairing: false})
+    if !commit_state(mut h.db,mut d,h.store,0,false) { return page("503 Service Unavailable","Unable to save profile.") }
+    if revoke { notify_changes(h.root,h.store,d,now) }
+    h.store = move d
+    let header_value = "Set-Cookie: ${cookie.replace("TOKEN",session)}\r\n"
+    if !signup { return page("303 See Other","","Location: $dest\r\n$header_value") }
+    let card = "<main class=signin><section class=card><b class=brand><i>▂▅█▄▆▂</i> Pulse</b><h1>Save your profile key</h1><p>Save this key in your password manager before continuing. You’ll need it to sign in again. Anyone with it can access your profile.</p><code>$key</code><a class=next href='$dest'>I saved my key · Open Pulse →</a></section></main>"
+    page("200 OK",shell(card,false),header_value)
+}
+
+fn web_metadata(icon: bool) -> str {
+    if icon {
+        let svg = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 128 128'><rect width='128' height='128' rx='28' fill='#e32d55'/><path d='M24 57v14m13-26v38m13-52v66m14-53v40m14-31v22m13-36v50m13-33v16' stroke='white' stroke-width='8' stroke-linecap='round'/></svg>"
+        return page("200 OK",svg).replace("text/html","image/svg+xml")
+    }
+    let info = """
+    {"name":"Pulse","short_name":"Pulse","start_url":"/","display":"standalone","background_color":"#18181f","theme_color":"#18181f","icons":[{"src":"/icon.svg","sizes":"any","type":"image/svg+xml"}]}
+    """
+    page("200 OK",info).replace("text/html","application/manifest+json")
+}

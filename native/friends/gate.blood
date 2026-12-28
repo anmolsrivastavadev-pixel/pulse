@@ -1,0 +1,96 @@
+namespace pulse
+
+// Distinct trust boundaries for the owner on loopback and invited browsers.
+// All connections pass this check before any account, upload or chat handler.
+struct Gate { host: str = "", secret: str = "" }
+fn random_key() -> str needs {std.sys.Random} {
+    let bytes = std.sys.Random.bytes(32) ?? return ""
+    std.enc.hex_str(bytes)
+}
+fn web_welcome(msg: str,_invite: str = "") -> str {
+    let html = "<main class=signin><section class=card><b class=brand><i>▂▅█▄▆▂</i> Pulse Friends</b><h1>Join your friends</h1><p>Choose a display name to start chatting in #general. Only use this link if you know the host.</p><p class=warning>${escape(msg)}</p>"
+    html.push("<form method=post action='/signup'><input name=name required maxlength=22 placeholder='Your display name' aria-label='Display name' autocomplete=off><button>Join the chat →</button></form>")
+    html.push("<details><summary>Already joined? Use your profile key</summary><form action='/login' method=post><input name=secret required type=password autocomplete=current-password minlength=64 maxlength=64 placeholder='Your 64-character key' aria-label='Profile key'><button>Sign in</button></form></details>")
+    html.push("<p><small>This is a private test server on a friend’s Mac. Messages and files are stored there. The host and relay can access them. Keep sensitive information out of chat.</small></p></section></main>")
+    shell(html,false)
+}
+fn host_session(mut h: Runtime,path: str) -> str needs {std.sys.Fs,std.sys.Clock,std.sys.Random} {
+    let denied = page("403 Forbidden","Open Pulse Friends on your Mac.")
+    let ticket = std.sys.Fs.read_text("${h.root}/owner.ticket") ?? return denied
+    if ticket.len() != 64 || !std.crypto.ct_eq(path,"/owner/$ticket") { return denied }
+    if (try std.sys.Fs.remove("${h.root}/owner.ticket")) is .Err(_) { return denied }
+    let token = random_key()
+    if token.len() != 64 { return denied }
+    let d = h.store.clone()
+    let now = seconds()
+    d.devices.retain { x => x.user != 1 && x.expires > now }
+    d.devices.push(Device {user: 1,hash: digest(token),expires: now+86400,pairing: false})
+    if !persist(mut h,move d) { return denied }
+    page("303 See Other","","Location: /?room=2\r\nSet-Cookie: pulse_friends_host=$token; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400\r\n")
+}
+fn guarded_http(mut h: Runtime,raw: [u8]) -> str needs {std.sys.Clock,std.sys.Fs,std.sys.Random} {
+    let denied = page("403 Forbidden",shell("<main class=signin><section class=card><b class=brand>Pulse Friends</b><h1>Invite required</h1><p>Ask the host for the latest full link. Open it in your browser to join.</p></section></main>",false))
+    let end = std.bytes.find(raw,0,std.num.min(16384u64,raw.len()),"\r\n\r\n")
+    if end == 0 || end >= 16384 || end+4 > raw.len() { return denied }
+    let head = text_bytes(raw[0..end])
+    let lines = head.lines()
+    if lines.is_empty() { return denied }
+    let fields = lines[0].split(" ")
+    if fields.len() != 3 || (fields[0] != "GET" && fields[0] != "POST") { return denied }
+    let post = fields[0] == "POST"
+    let path = fields[1]
+    if path == "" || path.len() > 2048 { return denied }
+    let host = lower(header(head,"host"))
+    let local = host == LOCAL && header(head,"x-forwarded-for") == "" && header(head,"cf-ray") == "" && header(head,"forwarded") == ""
+    if !local && (host == "" || host != h.gate.host) { return denied }
+    if header(head,"transfer-encoding") != "" || (std.num.parse_u64(header(head,"content-length")) ?? 0) != raw.len()-end-4 { return denied }
+    if h.gate.secret.len() != 64 { return denied }
+    h.requests += 1
+    let cookies = header(head,"cookie")
+    if !post && path == "/health" { return page("200 OK","Pulse Friends ready") }
+    if local {
+        if !post && path.starts_with("/owner/") { return host_session(mut h,path) }
+        let owner = cookie_value(cookies,"pulse_friends_host")
+        if owner.len() != 64 || linked_user(h.store,owner,seconds()) != 1 { return denied }
+    } else {
+        let gate = digest("friends/access/${h.gate.secret}")
+        if !post && std.crypto.ct_eq(path,"/enter/${h.gate.secret}") {
+            let token = cookie_value(cookies,"__Host-pulse")
+            let access = "Set-Cookie: __Host-friends=$gate; Secure; HttpOnly; Path=/; SameSite=Lax; Max-Age=86400\r\n"
+            if token.len() == 64 && linked_user(h.store,token,seconds()) > 1 {
+                return page("303 See Other","","Location: /?room=2\r\n$access")
+            }
+            return page("200 OK",web_welcome(""),access)
+        }
+        if !std.crypto.ct_eq(cookie_value(cookies,"__Host-friends"),gate) { return denied }
+        if linked_user(h.store,cookie_value(cookies,"__Host-pulse"),seconds()) == 1 { return denied }
+    }
+    let route = path.split("?")[0]
+    if route.starts_with("/oauth/") || route.starts_with("/api/") || route == "/developers" || route.starts_with("/hook") || route == "/link" || route == "/recover" || route == "/security" || route == "/alerts" || route == "/metrics" || header(head,"x-pulse-device") != "" { return denied }
+    if route == "/signup" || route == "/login" {
+        if local || !post || raw.len()-end > 2048 { return denied }
+        let form = text_bytes(raw[end+4..raw.len()])
+        if param(form,"email") != "" || param(form,"password") != "" || (route == "/login" && param(form,"secret").len() != 64) { return denied }
+        if route == "/signup" && h.store.hashes.len() >= 64 { return page("409 Conflict","This friends server is full.") }
+        if h.store.devices.len() >= 256 {
+            let now = seconds()
+            h.store.devices.retain { x => x.expires > now }
+            if h.store.devices.len() >= 256 { return page("429 Too Many Requests","Session limit reached.") }
+        }
+    }
+    if post && (route == "/send" || route == "/upload" || route == "/hook" || route == "/api/messages") && h.store.world.posts.len() >= 20000 { return page("409 Conflict","Message storage full.") }
+    if post && (route == "/dm" || route == "/group" || route == "/create" || route == "/channel" || route == "/thread") && h.store.world.rooms.len() >= 512 { return page("409 Conflict","Room limit reached.") }
+    if post && path.starts_with("/upload?") {
+        let total = raw.len()*2
+        for item in h.store.world.posts { total += item.file.len() }
+        if total > 67108864 { return page("413 Payload Too Large","The server has reached its attachment limit.") }
+        return upload(mut h,raw,!local)
+    }
+    if raw.len() > 128000 { return denied }
+    web(mut h,text_bytes(raw),!local)
+}
+test "relay hostname parser rejects unrelated hosts and returns the latest rotation" {
+    assert relay_host("https://nottrusted.invalid") == ""
+    assert relay_host("https://hello.trycloudflare.com.example.com") == ""
+    assert relay_host("https://admin.localhost.run/\nfirst.app.lhr.life tunneled with tls termination, https://first.app.lhr.life\nsecond.app.lhr.life tunneled with tls termination, https://second.app.lhr.life\r\nsee https://admin.localhost.run") == "second.app.lhr.life"
+}

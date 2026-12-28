@@ -1,0 +1,137 @@
+namespace pulse
+
+fn swatches(mut v: ui.View<Msg>,k: str,id: u64) {
+    v.row(k,ui.Box.row(10.0)) {mut v =>
+        for i in 0..6u64 {
+            v.row("col$i",ui.Box {w: .Fixed(32.0),h: .Fixed(32.0),justify: .Center,align: .Center,style: tile(mut v,tone(i),17.0)}) {mut v =>
+                if i == id { symbol(mut v,"checkmark",15.0,INK) }
+            }
+            v.on_click(act(k,i))
+        }
+    }
+}
+fn panel(s: State,r: Room,g: Space,mut v: ui.View<Msg>) {
+    let a = accent(s)
+    let heading = match s.page {
+        "sealed" => "Private messages", "category" => "Channel category", "filter" => "Blocked phrase", "devices" => "Linked devices", "manage" => "Moderation", "thread" => "Start a thread", "channel" => "New channel", "create" => "Create a server", "join" => "Join a server",
+        "profile" => "Your profile", "invite" => "Invite people", "friends" => "Friends",
+        "directory" => "New message", "person" => "Member profile", _ => "Pulse"
+    }
+    v.col("panel",ui.Box {h: .Fill}) {mut v =>
+        v.row("top",ui.Box {h: .Fixed(64.0),align: .Center,pad: ui.Insets.xy(25.0,0.0)}) {mut v =>
+            txt(mut v,heading,18.0,INK,true)
+            v.space(); tool(mut v,"close","xmark",act("close"),CARD)
+        }
+        line(mut v,"line")
+        v.scroll("form",ui.Box {h: .Fill,align: .Center,pad: ui.Insets.all(32.0)}) {mut v =>
+            v.col("content",ui.Box {max_w: 500.0,gap: 17.0}) {mut v =>
+                if s.note != "" { prose(mut v,"note",s.note,14.0,0xff9199) }
+                match s.page {
+                    "sealed" => {
+                        prose(mut v,"details","Experimental end-to-end encrypted text for two Macs. Participants and times remain visible to the host. The shared key can read all past and future messages. Keep a backup and share it only over a separate trusted connection.",15.0,SOFT)
+                        if s.code != "" {
+                            txt(mut v,"Your shared key · save it now",15.0,INK,true)
+                            prose(mut v,"key",s.code,15.0,INK)
+                            btn(mut v,"done","Open private chat",act("close"),a)
+                        } else if r.seal == "" {
+                            btn(mut v,"new","Start a separate private chat",act("new_private"),a)
+                        } else if digest(s.dm_key) == r.seal {
+                            txt(mut v,"Unlocked on this Mac",15.0,INK,true)
+                        } else {
+                            input(mut v,"secret","Paste shared key",s.field)
+                            btn(mut v,"unlock","Save to Keychain and unlock",act("submit"),a)
+                        }
+                    }
+                    "devices" => devices_panel(s,mut v)
+                    "manage" => moderation(s,g,r,mut v)
+                    "profile" => {
+                        let p = member(s.data.world,s.data.me)
+                        v.row("who",ui.Box.row(15.0)) {mut v =>
+                            avatar(mut v,Person {name: p.name.clone(),tint: s.tint},56.0); txt(mut v,p.name,24.0,INK,true)
+                        }
+                        txt(mut v,"Avatar color",13.0,SOFT,true); swatches(mut v,"tint",s.tint)
+                        txt(mut v,"Status",13.0,SOFT,true); input(mut v,"status","Status",s.second,2)
+                        txt(mut v,"About me",13.0,SOFT,true); input(mut v,"bio","About me",s.field)
+                        line(mut v,"split")
+                        txt(mut v,"App accent",13.0,SOFT,true); swatches(mut v,"theme",s.prefs.theme)
+                        v.row("options",ui.Box.row(9.0)) {mut v =>
+                            btn(mut v,"density",if s.prefs.compact { "Compact ✓" } else { "Compact" },act("compact"))
+                            btn(mut v,"alerts",if s.prefs.alerts { "Alerts on" } else { "Alerts off" },act("alerts"))
+                            btn(mut v,"pair","Link device",act("pair"))
+                        }
+                        btn(mut v,"gaming",if s.gaming { "Stop game sharing and overlay" } else { "Share game activity and show overlay" },act("gaming"))
+                        prose(mut v,"gameinfo","For this session, share recognized foreground games on this host and show a floating Pulse status panel.",13.0,SOFT)
+                        v.row("actions",ui.Box.row(12.0)) {mut v =>
+                            btn(mut v,"save","Save profile",act("submit"),a); btn(mut v,"exit","Switch profile",act("logout"))
+                        }
+                    }
+                    "person" => {
+                        let p = member(s.data.world,s.focus)
+                        avatar(mut v,p,66.0); txt(mut v,p.name,24.0,INK,true)
+                        if p.status != "" { txt(mut v,p.status,14.0,GREEN) }
+                        if p.bio != "" { prose(mut v,"bio",p.bio,15.0,SOFT) }
+                        v.row("actions",ui.Box.row(10.0)) {mut v =>
+                            btn(mut v,"dm","Message",act("dm",p.id),a)
+                            btn(mut v,"friend",friend_text(s,p.id),act("friend",p.id))
+                        }
+                        v.row("safety",ui.Box.row(10.0)) {mut v =>
+                            btn(mut v,"mention","Mention",act("mention",p.id))
+                            btn(mut v,"block",if s.data.blocked.contains(p.id) { "Unblock" } else { "Block" },act("block",p.id))
+                        }
+                        if admin(g,s.data.me) && g.members.contains(p.id) && !admin(g,p.id) {
+                            if timed_out(g,p.id,s.data.now) { btn(mut v,"resume","End timeout",act("resume",p.id)) }
+                            else { btn(mut v,"timeout","Time out for 10 minutes",act("timeout",p.id)) }
+                        }
+                        if g.owner == s.data.me && g.members.contains(p.id) {
+                            if g.id > 1 { btn(mut v,"ban","Ban and rotate invite",act("ban",p.id),CARD,0xff8d98) }
+                            if g.id > 1 { btn(mut v,"remove","Remove member and rotate invite",act("kick",p.id),CARD,0xff8d98) }
+                            btn(mut v,"role",if admin(g,p.id) { "Remove moderator role" } else { "Make moderator" },act("role",p.id))
+                        }
+                        if r.space == 0 && !r.people.contains(p.id) { btn(mut v,"group","Create group with this chat",act("group",p.id)) }
+                    }
+                    "directory" | "friends" => {
+                        let count: u64 = 0
+                        for p in s.data.world.users {
+                            let status = friend_text(s,p.id)
+                            if p.id != s.data.me && (s.page == "directory" || status != "Add friend") {
+                                count += 1
+                                v.row("friend${p.id}",ui.Box {align: .Center,gap: 9.0,pad: ui.Insets.all(10.0),style: flat(mut v,PANEL,10.0)}) {mut v =>
+                                    avatar(mut v,p,35.0)
+                                    txt(mut v,cut(p.name,16),15.0,INK,true); v.on_click(act("person",p.id))
+                                    v.space()
+                                    if r.space == 0 && !r.people.contains(p.id) { tool(mut v,"group","person.2.badge.plus",act("group",p.id),CARD) }
+                                    btn(mut v,"rel",status,act("friend",p.id))
+                                    tool(mut v,"dm","bubble.left.fill",act("dm",p.id),a,INK)
+                                }
+                            }
+                        }
+                        if count == 0 {
+                            prose(mut v,"hint",if s.page == "friends" { "Choose a member to send a friend request." } else { "No other profiles yet. Invite someone or switch profiles to add another account on this Mac." },16.0,SOFT)
+                            btn(mut v,"next",if s.page == "friends" { "Browse members" } else { "Invite people" },act(if s.page == "friends" { "directory" } else { "invite" }),a)
+                        }
+                    }
+                    "invite" => {
+                        txt(mut v,"Server address",13.0,MUTED,true)
+                        txt(mut v,s.addr,22.0,INK,true)
+                        if s.addr == LOCAL { prose(mut v,"local","This server runs on this Mac. To try a second account, open your profile and choose Switch profile.",15.0,SOFT) }
+                        btn(mut v,"web","Open browser chat",act("browser"),CARD,INK)
+                        if g.invite != "" {
+                            txt(mut v,"Invite code for ${g.title}",14.0,SOFT,true)
+                            txt(mut v,g.invite,24.0,a,true)
+                            prose(mut v,"share","${browser_address(s.addr)}invite?code=${g.invite}",14.0,SOFT)
+                            if g.owner == s.data.me { btn(mut v,"rotate","Replace invite link",act("rotate")) }
+                            prose(mut v,"how","Anyone on this host with this code can join. Use the link icon in the left rail to enter it.",14.0,SOFT)
+                        } else { prose(mut v,"everyone","Every profile on this host can access Pulse HQ. Create a server for invite-only channels.",15.0,SOFT) }
+                        btn(mut v,"new","Create a server",act("create"),a)
+                    }
+                    _ => {
+                        let text = if s.page == "category" { "Category · leave blank to clear" } else if s.page == "filter" { "One phrase per server · leave blank to disable" } else if s.page == "join" { "Invite code" } else if s.page == "thread" { "Thread name" } else if s.page == "channel" { "Channel name" } else { "Server name" }
+                        txt(mut v,text,15.0,SOFT,true)
+                        input(mut v,"value",text,s.field)
+                        btn(mut v,"next",heading,act("submit"),a)
+                    }
+                }
+            }
+        }
+    }
+}

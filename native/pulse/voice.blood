@@ -1,0 +1,107 @@
+namespace pulse
+
+// 16 kHz mono PCM. Each callback moves one 30 ms frame through a bounded
+// local datagram socket. No allocation, disk I/O or network waits in callbacks.
+const FRAME: u64 = 960
+@derive(Copy)
+@repr(C)
+struct Format {
+    rate: f64 = 16000.0, codec: u32 = 0x6c70636d, flags: u32 = 12
+    packet: u32 = 2, frames: u32 = 1, frame: u32 = 2, channels: u32 = 1
+    bits: u32 = 16, reserved: u32 = 0
+}
+@derive(Copy)
+@repr(C)
+struct PipePair { app: i32 = -1, driver: i32 = -1 }
+@derive(Copy)
+@repr(C)
+struct AudioRef { ptr: u64 = 0 }
+struct Voice { pair: PipePair = PipePair {}, queue: u64 = 0 }
+
+@target(os: "macos")
+priv extern service AQ {
+    @c_symbol("pulse_input") fn input_fn() -> std.ffi.CFn<fn(u64,u64,u64,u64,u32,u64)>
+    @c_symbol("pulse_output") fn output_fn() -> std.ffi.CFn<fn(u64,u64,u64)>
+    fn input(fmt: Format,cb: u64,ctx: u64,run: u64,mode: u64,flags: u32,mut queue: AudioRef) -> i32 = "AudioQueueNewInput"
+    fn output(fmt: Format,cb: u64,ctx: u64,run: u64,mode: u64,flags: u32,mut queue: AudioRef) -> i32 = "AudioQueueNewOutput"
+    fn allocate(queue: u64,bytes: u32,mut buffer: AudioRef) -> i32 = "AudioQueueAllocateBuffer"
+    fn enqueue(queue: u64,buf: u64,count: u32,descs: u64) -> i32 = "AudioQueueEnqueueBuffer"
+    fn start(queue: u64,when: u64) -> i32 = "AudioQueueStart"
+    fn dispose(queue: u64,immediate: u8) -> i32 = "AudioQueueDispose"
+    fn pair(family: i32,kind: i32,proto: i32,mut pair: PipePair) -> i32 = "socketpair"
+    fn close(fd: i32) -> i32 = "close"
+    fn write(fd: i32,addr: u64,n: u64,flags: i32) -> i64 = "send"
+    fn read(fd: i32,addr: u64,n: u64,flags: i32) -> i64 = "recv"
+    fn push(fd: i32,data: [u8],flags: i32) -> i64 = "send"
+    fn pull(fd: i32,mut data: [u8],flags: i32) -> i64 = "recv"
+    fn clear(addr: u64,value: i32,n: u64) -> u64 = "memset"
+}
+@target(os: "macos")
+@c_fn("pulse_input")
+priv fn input_cb(ctx: u64,queue: u64,buffer: u64,_time: u64,_packets: u32,_desc: u64) {
+    provide {AQ,std.Unsafe} {
+        let audio = std.ffi.Ptr.from_raw<u64>(buffer+8).read()
+        let n = std.ffi.Ptr.from_raw<u32>(buffer+16).read()
+        if n == 960 { let _ = AQ.write(ctx.to_i32(),audio,FRAME,128) }
+        let _ = AQ.enqueue(queue,buffer,0,0)
+    }
+}
+fn replenish(ctx: u64,queue: u64,buffer: u64) -> i32 needs {AQ,std.Unsafe} {
+    if !(std.os.target() is .MacOs) { return -1 }
+    provide {std.Unsafe} {
+        let audio = std.ffi.Ptr.from_raw<u64>(buffer+8).read()
+        if AQ.read(ctx.to_i32(),audio,FRAME,128) != 960 { let _ = AQ.clear(audio,0,FRAME) }
+        std.ffi.MutPtr.from_raw<u32>(buffer+16).write(960)
+        AQ.enqueue(queue,buffer,0,0)
+    }
+}
+@c_fn("pulse_output")
+priv fn output_cb(ctx: u64,queue: u64,buffer: u64) { provide {AQ,std.Unsafe} { let _ = replenish(ctx,queue,buffer) } }
+
+fn voice_stop(mut voice: Voice) needs {AQ} {
+    if !(std.os.target() is .MacOs) { return }
+    provide {AQ} {
+        if voice.queue != 0 { let _ = AQ.dispose(voice.queue,1) }
+        if voice.pair.driver >= 0 { let _ = AQ.close(voice.pair.driver) }
+        if voice.pair.app >= 0 { let _ = AQ.close(voice.pair.app) }
+        voice = Voice {}
+    }
+}
+fn voice_start(mut voice: Voice,input: bool) -> bool needs {AQ,std.Unsafe} {
+    if !(std.os.target() is .MacOs) { return false }
+    provide {AQ} {
+        voice_stop(mut voice)
+        if AQ.pair(1,2,0,mut voice.pair) != 0 { return false }
+        let ref = AudioRef {}
+        let ctx = voice.pair.driver.to_u64()
+        let status = if input { AQ.input(Format {},AQ.input_fn().raw(),ctx,0,0,0,mut ref) }
+            else { AQ.output(Format {},AQ.output_fn().raw(),ctx,0,0,0,mut ref) }
+        if status != 0 || ref.ptr == 0 { voice_stop(mut voice); return false }
+        voice.queue = ref.ptr
+        for _i in 0..3u64 {
+            let buf = AudioRef {}
+            if AQ.allocate(ref.ptr,960,mut buf) != 0 { voice_stop(mut voice); return false }
+            let code = if input { AQ.enqueue(ref.ptr,buf.ptr,0,0) } else { replenish(ctx,ref.ptr,buf.ptr) }
+            if code != 0 { voice_stop(mut voice); return false }
+        }
+        if AQ.start(ref.ptr,0) != 0 { voice_stop(mut voice); return false }
+        true
+    }
+}
+fn voice_read(v: Voice,mut data: std.bytes.Bytes) needs {AQ} {
+    if !(std.os.target() is .MacOs) { return }
+    provide {AQ} {
+        let bytes: Vec<u8> = Vec.filled<u8>(FRAME,0)
+        for _i in 0..6u64 {
+            if AQ.pull(v.pair.app,mut bytes.items.slice_mut(0,FRAME),128) != 960 { break }
+            data.push_bytes(bytes)
+        }
+    }
+}
+fn voice_play(v: Voice,bytes: [u8]) needs {AQ} {
+    if !(std.os.target() is .MacOs) { return }
+    provide {AQ} {
+        if v.queue == 0 || bytes.len() > FRAME*6 || bytes.len()%FRAME != 0 { return }
+        for i in 0..(bytes.len()/FRAME) { let _ = AQ.push(v.pair.app,bytes[i*FRAME..(i+1)*FRAME],128) }
+    }
+}

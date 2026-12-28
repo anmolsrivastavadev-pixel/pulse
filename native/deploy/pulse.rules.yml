@@ -1,0 +1,16 @@
+groups:
+  - name: pulse
+    rules:
+      - alert: PulseUnreachable
+        expr: up{job="pulse"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Pulse has missed two minutes of metrics scrapes."
+      - alert: PulseRestartLoop
+        expr: resets(pulse_uptime_seconds{job="pulse"}[15m]) >= 3
+        labels:
+          severity: warning
+        annotations:
+          summary: "Pulse restarted at least three times in fifteen minutes."

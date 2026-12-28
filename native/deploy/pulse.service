@@ -1,0 +1,25 @@
+[Unit]
+Description=Pulse private preview
+After=network.target
+
+[Service]
+Type=simple
+User=pulse
+Group=pulse
+StateDirectory=pulse
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/pulse
+Environment=PULSE_HOME=/var/lib/pulse
+Environment=PULSE_ENDPOINT=127.0.0.1:48732
+EnvironmentFile=-/etc/pulse/host.env
+ExecStart=/opt/pulse/pulse-linux ${PULSE_ENDPOINT}
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

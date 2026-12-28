@@ -1,0 +1,188 @@
+namespace pulse
+
+test "device codes are short-lived, single use and revocable" {
+    let d = fixture()
+    let code = "0123456789abcdef01234567"
+    assert ask(mut d,"Kai","pair",2,code).error == ""
+    let use = Request {op: "redeem",key: digest("device"),body: code.clone()}
+    assert respond(mut d,use,1500).me == 0
+    assert respond(mut d,use,1201).secondary
+    assert ask(mut d,"other","redeem",2,code).me == 0
+    assert ask(mut d,"device","pair",2,code).error != ""
+    assert ask(mut d,"device","poll").me == 2
+    assert linked_user(d,use.key,87601) == 0
+    assert ask(mut d,"Kai","unlink").linked == 0
+    assert ask(mut d,"device","poll").me == 0
+}
+test "a lock prevents messages and new threads and the audit is restricted" {
+    let d = fixture()
+    let id = ask(mut d,"Kai","send",2,"Discuss").world.posts[0].id
+    assert ask(mut d,"Kai","lock").error != ""
+    assert ask(mut d,"Mira","lock").world.spaces[0].audit.len() == 1
+    assert ask(mut d,"Kai","poll").world.spaces[0].audit.is_empty()
+    assert ask(mut d,"Kai","send",2,"hello").error != ""
+    assert ask(mut d,"Kai","thread",2,"topic",id).error != ""
+    let thread = ask(mut d,"Mira","thread",2,"topic",id).room
+    assert thread > id && ask(mut d,"Kai","send",thread,"yes").error == ""
+    assert ask(mut d,"Mira","thread",2,"topic",id).room == thread
+}
+test "blocking removes friendship and prevents contact through an existing DM" {
+    let d = fixture()
+    let dm = ask(mut d,"Kai","dm",2,"",1).room
+    assert ask(mut d,"Mira","friend",2,"",2).error == ""
+    assert ask(mut d,"Kai","block",2,"",1).world.links.is_empty()
+    assert ask(mut d,"Mira","friend",2,"",2).error != ""
+    assert ask(mut d,"Mira","send",dm,"hello").error != ""
+    assert !can_call(d,dm,1)
+    assert ask(mut d,"Kai","block",2,"",1).blocked.is_empty()
+    assert ask(mut d,"Mira","send",dm,"hello").error == ""
+}
+test "bans survive a fresh invite and unban restores eligibility" {
+    let d = fixture()
+    let res = ask(mut d,"Mira","create",2,"Studio")
+    assert ask(mut d,"Kai","join",2,res.world.spaces[1].invite).room == res.room
+    let ban = ask(mut d,"Mira","ban",res.room,"",2)
+    let code = ban.world.spaces[1].invite.clone()
+    assert ask(mut d,"Kai","join",2,code).error != ""
+    assert ask(mut d,"Mira","unban",res.room,"",2).error == ""
+    assert ask(mut d,"Kai","join",2,code).room == res.room
+}
+test "the web companion renders user content as text" {
+    let d = fixture()
+    let r = ask(mut d,"Mira","send",2,"<script>hello</script>")
+    let page_text = web_feed(r,"test")
+    assert !page_text.contains("<script>") && page_text.contains("&lt;script&gt;")
+}
+test "external plaintext denied and optional TLS verification" {
+    let (_,plain) = split_endpoint("192.0.2.1:443")
+    assert plain == ""
+    let (name,ip) = split_endpoint("tls://example.org@192.0.2.1:443")
+    assert name == "example.org" && ip == "192.0.2.1:443"
+    provide {std.sys.Host} {
+        if std.sys.Env.var("PULSE_TEST_CA") is .Some(path) {
+            let ca = std.sys.Fs.read_text(path) ?? ""
+            let q = Request {key: digest("probe"),op: "register",body: "Probe"}
+            let response = exchange("tls://localhost@127.0.0.1:48921",q,ca)
+            std.sys.Stdio.eprintln(response.error)
+            assert response.me != 0
+            assert exchange("tls://wrong.invalid@127.0.0.1:48921",q,ca).me == 0
+        }
+    }
+}
+test "voice packets round-trip without opening any hardware" {
+    provide {AQ} {
+        let a = Voice {}
+        assert AQ.pair(1,2,0,mut a.pair) == 0
+        defer voice_stop(mut a)
+        let b = Voice {pair: PipePair {app: a.pair.driver},queue: 1}
+        let data = std.bytes.Bytes.new()
+        voice_play(b,Vec.filled<u8>(FRAME,42))
+        voice_read(a,mut data)
+        assert data.len() == FRAME && data.view_of()[959] == 42
+    }
+}
+
+test "a linked browser cannot interrupt a desktop call or keep stale audio alive" {
+    let d = fixture()
+    let code = "0123456789abcdef01234567"
+    assert ask(mut d,"Kai","pair",2,code).error == ""
+    assert ask(mut d,"browser","redeem",2,code).me == 2
+    let voice = Request {key: digest("Kai"),room: 2,voice: 2}
+    assert member(respond(mut d,voice,1201).world,2).talking == 2
+    let browser = Request {key: digest("browser"),room: 2}
+    assert member(respond(mut d,browser,1203).world,2).talking == 2
+    assert member(respond(mut d,browser,1207).world,2).talking == 0
+}
+test "a native playback queue can drain silent frames on a test Mac" {
+    provide {AQ,std.Unsafe,std.sys.Host} {
+        if std.sys.Env.var("PULSE_TEST_SILENT_OUTPUT") is .Some(_) {
+            let speaker = Voice {}
+            defer voice_stop(mut speaker)
+            assert voice_start(mut speaker,false)
+            voice_play(speaker,Vec.filled<u8>(FRAME*4,0))
+            pause(245)
+        }
+    }
+}
+
+test "browser search keeps filters while paging and escapes the search term" {
+    let d = fixture()
+    for i in 0..62u64 { add_post(mut d,2,1,"History $i",1200,0,"") }
+    let r = ask(mut d,"Lee","poll")
+    let html = web_feed(r,"test",true,"<probe>",true)
+    assert html.contains("Earlier messages") && html.contains("&lt;probe&gt;")
+    assert html.contains("name=pins value=yes") && !html.contains("http-equiv=refresh")
+}
+
+test "moderator actions are scoped and never disclosed to regular members" {
+    let d = fixture()
+    let post = ask(mut d,"Kai","send",2,"reported").world.posts[0].id
+    assert ask(mut d,"Lee","report",2,"",post).world.spaces[0].reports.is_empty()
+    assert ask(mut d,"Mira","poll").world.spaces[0].reports.len() == 1
+    assert ask(mut d,"Kai","resolve",2,"",post).error != ""
+    assert ask(mut d,"Mira","resolve",2,"",post).world.spaces[0].reports.is_empty()
+    assert ask(mut d,"Lee","timeout",2,"",2).error != ""
+    assert ask(mut d,"Mira","timeout",2,"",2).error == ""
+    assert ask(mut d,"Kai","send",3,"test").error != ""
+    assert ask(mut d,"Kai","thread",2,"test",post).error != ""
+    let q = Request {key: digest("Kai"),room: 2,voice: 2}
+    assert member(respond(mut d,q,1300).world,2).talking == 0
+    assert member(respond(mut d,q,1801).world,2).talking == 2
+}
+test "filters apply to edits and slow mode leaves other channels available" {
+    let d = fixture()
+    let post = ask(mut d,"Kai","send",2,"hello").world.posts[0].id
+    assert ask(mut d,"Mira","filter",2,"muted").error == ""
+    assert ask(mut d,"Kai","edit",2,"MUTED",post).error != ""
+    assert ask(mut d,"Kai","send",3,"Muted").error != ""
+    assert ask(mut d,"Mira","slow").error == ""
+    assert ask(mut d,"Kai","send",2,"two").error != ""
+    assert ask(mut d,"Kai","send",3,"two").error == ""
+    assert ask(mut d,"Kai","poll").world.spaces[0].filter == ""
+}
+test "invite rotation expires the old link and does not grant moderator privileges" {
+    let d = fixture()
+    let first = ask(mut d,"Mira","create",2,"Private")
+    let code = first.world.spaces[1].invite.clone()
+    let next = ask(mut d,"Mira","rotate",first.room)
+    assert next.world.spaces[1].invite != code
+    assert ask(mut d,"Kai","join",2,code).error != ""
+    assert ask(mut d,"Kai","join",2,next.world.spaces[1].invite).room == first.room
+    assert ask(mut d,"Kai","hook",first.room,digest("key")).error != ""
+    assert ask(mut d,"Mira","hook",first.room,digest("key")).error == ""
+    assert !std.json.encode(ask(mut d,"Kai","poll",first.room)).contains(digest("key"))
+    assert ask(mut d,"Mira","unhook",first.room).error == "" && d.hooks.is_empty()
+}
+test "password records are private and reset invalidates the old password" {
+    let d = fixture()
+    let initial_salt = "1234567890abcdef"
+    let reset_salt = "fedcba0987654321"
+    assert set_password(mut d,2,"person@example.test","short",initial_salt) != ""
+    assert set_password(mut d,2,"person@example.test","Test account password",initial_salt) == ""
+    assert set_password(mut d,1,"PERSON@example.test","Test account password",initial_salt) != ""
+    assert password_user(d,"Person@example.test","Test account password") == 2
+    assert set_password(mut d,2,"person@example.test","Second account password",reset_salt) == ""
+    assert password_user(d,"person@example.test","Test account password") == 0
+    assert !std.json.encode(ask(mut d,"Mira","poll")).contains("example.test")
+    assert !std.json.encode(d).contains("Second account password")
+}
+test "manual game activity is separate from message history" {
+    let d = fixture()
+    let res = ask(mut d,"Lee","send",2,"/playing Chess")
+    assert member(res.world,3).status == "Playing Chess" && res.world.posts.is_empty()
+    assert member(ask(mut d,"Lee","send",2,"/playing").world,3).status == ""
+}
+
+test "practice bot is opt in, private to each profile and resumes its conversation" {
+    let d = fresh()
+    let a = digest("A"); let b = digest("B")
+    assert register(mut d,Request {key: a.clone(),body: "Alice"},1) == ""
+    assert register(mut d,Request {key: b.clone(),body: "Bob"},1) == ""
+    let open = Request {key: a.clone(),op: "practice",room: 2}
+    let chat = respond(mut d,open,2)
+    assert chat.room > 4 && chat.world.posts.len() == 1
+    let sent = respond(mut d,Request {key: a.clone(),op: "send",room: chat.room,body: "hi"},3)
+    assert sent.world.posts.len() == 3 && sent.world.posts[2].author == 0
+    assert respond(mut d,open,4).room == chat.room
+    assert respond(mut d,Request {key: b.clone(),room: chat.room},5).room == 2
+}

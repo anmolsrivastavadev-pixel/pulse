@@ -1,0 +1,110 @@
+namespace pulse
+
+fn browser_address(addr: str) -> str {
+    let (name,ip) = split_endpoint(addr)
+    if name == "" { return "http://$ip/" }
+    let fields = ip.split(":")
+    "https://$name:${fields[fields.len()-1]}/"
+}
+fn devices_panel(s: State,mut v: ui.View<Msg>) {
+    let a = accent(s)
+    v.row("brand",ui.Box.row(12.0)) {mut v =>
+        brand(mut v,a,1.2)
+        txt(mut v,"Pulse for the web",22.0,INK,true)
+    }
+    prose(mut v,"help","Open this host in a browser. Use a one-time code to connect your profile for 24 hours.",15.0,SOFT)
+    txt(mut v,browser_address(s.addr),16.0,INK,true)
+    if loopback(s.addr) {
+        prose(mut v,"local","This address works on this computer only. Other devices need a TLS host or an encrypted tunnel.",13.0,MUTED)
+    }
+    if s.code != "" && s.expiry > s.data.now {
+        v.col("secret",ui.Box {gap: 10.0,pad: ui.Insets.all(20.0),style: flat(mut v,CARD,14.0)}) {mut v =>
+            txt(mut v,"ONE-TIME CODE",11.0,MUTED,true)
+            txt(mut v,s.code,23.0,INK,true)
+            prose(mut v,"privacy","Expires in ${s.expiry-s.data.now} seconds. Anyone with this code can use your account.",13.0,SOFT)
+        }
+    }
+    v.row("actions",ui.Box.row(12.0)) {mut v =>
+        btn(mut v,"pair",if s.code == "" { "Create code" } else { "Replace code" },act("pair"),a)
+        btn(mut v,"open","Open browser",act("browser"))
+    }
+    line(mut v,"split")
+    for account in s.prefs.accounts {
+        if account.addr == s.addr && account.key == s.key && std.os.macos() {
+            btn(mut v,"vault","Move profile key to Mac Keychain",act("vault"),CARD,INK)
+            prose(mut v,"vaultInfo","After this move, signing in requires this Mac’s Keychain. A copy of profiles.json alone cannot restore the profile.",13.0,MUTED)
+        }
+    }
+    txt(mut v,"Linked sessions   ${s.data.linked}",15.0,INK,true)
+    btn(mut v,"revoke","Revoke all sessions and codes",act("unlink"),CARD,0xff819b)
+}
+fn moderation(s: State,g: Space,r: Room,mut v: ui.View<Msg>) {
+    txt(mut v,"#${r.title}",22.0,INK,true)
+    prose(mut v,"desc","Read-only channels let moderators post announcements. Manage roles and removals from member profiles.",14.0,SOFT)
+    btn(mut v,"lock",if r.locked { "Allow messages" } else { "Make channel read-only" },act("lock"),accent(s))
+    btn(mut v,"slow",if r.slow { "Disable slow mode" } else { "Enable 10-second slow mode" },act("slow"))
+    btn(mut v,"category","Change channel category",act("category"))
+    btn(mut v,"filter",if g.filter == "" { "Block a phrase" } else { "Edit blocked phrase" },act("filter"))
+    txt(mut v,"Open reports · ${g.reports.len()}",15.0,INK,true)
+    for report in g.reports {
+        let who = member(s.data.world,report.author).name.clone()
+        let channel = room_at(s.data.world,report.room).title.clone()
+        prose(mut v,"flag${report.id}","#$channel · $who · ${report.excerpt}",14.0,SOFT)
+        btn(mut v,"resolve${report.id}","Resolve report",act("resolve",report.id))
+    }
+    if g.owner == s.data.me && !g.banned.is_empty() {
+        txt(mut v,"Banned members",15.0,INK,true)
+        for n in g.banned {
+            btn(mut v,"restore$n","Unban ${member(s.data.world,n).name}",act("unban",n))
+        }
+    }
+    line(mut v,"split")
+    txt(mut v,"Recent moderation",16.0,INK,true)
+    if g.audit.is_empty() { txt(mut v,"No actions recorded yet.",14.0,MUTED) }
+    for i in 0..g.audit.len() { prose(mut v,"event$i",g.audit[g.audit.len()-1-i],13.0,SOFT) }
+}
+fn emote(id: u64) -> str {
+    match id { 0 => "😀", 1 => "😂", 2 => "🥳", 3 => "❤️", 4 => "👍", 5 => "🔥", 6 => "🚀", 7 => "👀", 8 => "✨", _ => "🙌" }
+}
+fn emoji_row(mut v: ui.View<Msg>) {
+    v.row("palette",ui.Box.row(5.0)) {mut v =>
+        for i in 0..10u64 {
+            v.row("emo$i",ui.Box {w: .Fixed(32.0),h: .Fixed(32.0),align: .Center,justify: .Center,style: tile(mut v,CARD)}) {mut v =>
+                txt(mut v,emote(i),18.0,INK)
+            }
+            v.on_click(act("emoji",i)); v.describe_click_label(emote(i))
+        }
+    }
+}
+fn formatted(mut v: ui.View<Msg>,body: str,compact: bool) {
+    let px: f32 = if compact { 13.0 } else { 15.0 }
+    if body.starts_with("```") && body.ends_with("```") && body.len() >= 6 {
+        v.col("code",ui.Box {style: flat(mut v,RAIL,9.0),pad: ui.Insets.all(12.0)}) {mut v =>
+            prose(mut v,"snippet",body[3..body.len()-3],14.0,0x8de8d0)
+        }
+    } else if body.starts_with("**") && body.ends_with("**") && body.len() > 4 {
+        v.text_box("bold",body[2..body.len()-2],.Fill,.Hug,v.style(ui.Style {color: .Some(rgb(INK)),font: typeface(px,true)}))
+    } else if body.starts_with("> ") {
+        prose(mut v,"quote","┃  ${body[2..body.len()]}",px,MUTED)
+    } else { prose(mut v,"body",body,px,0xdedee7) }
+}
+fn refresh(mut s: State) needs {ui.desktop.Host,std.sys.Net,std.sys.Clock,std.sys.Random} {
+    let old = s.data.world.rooms.clone()
+    if !sync(mut s,Request {}) { return }
+    let count: u64 = 0
+    for r in s.data.world.rooms {
+        if r.id == s.data.room || r.latest <= (s.seen.lookup(r.id) ?? 0) { continue }
+        count += 1
+        if !s.prefs.alerts { continue }
+        let previous: u64 = 0
+        for x in old { if x.id == r.id { previous = x.latest; break } }
+        if r.latest > previous {
+            let note = ui.desktop.Notification {title: "Pulse",body: "New activity in ${title(s.data.world,r,s.data.me)}"}
+            if (try ui.desktop.notify(note)) is .Err(_) { s.note = "Notifications unavailable. Check macOS settings." }
+        }
+    }
+    if count != s.unread {
+        s.unread = count
+        let _ = try ui.desktop.set_dock_badge(if count > 0 { .Some("$count") } else { .None })
+    }
+}

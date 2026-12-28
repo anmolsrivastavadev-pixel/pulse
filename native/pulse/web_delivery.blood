@@ -1,0 +1,102 @@
+namespace pulse
+
+fn valid_token(raw: str) -> bool { raw.len() >= 32 && raw.len() <= 256 && raw.len()%2 == 0 && std.enc.is_lower_hex(raw) }
+fn notifications(mut h: Runtime,n: u64,csrf: str,key: str,encoded: str,body: str,post: bool) -> str needs {std.sys.Fs} {
+    let hash = digest(key)
+    let folder = "${h.root}/push"
+    let form = web_form("alerts",n,csrf)
+    if !(std.sys.Fs.exists(folder) ?? false) { return settings_card("Notifications","<p>This host has no iPhone delivery queue.</p>",n) }
+    let raw = std.enc.base64_decode_vec(encoded,.Standard) ?? []
+    let token = std.enc.hex_str(raw)
+    let d = h.store.clone()
+    for i in 0..d.devices.len() {
+        if d.devices[i].hash != hash { continue }
+        if post {
+            let selected = param(body,"token")
+            if selected != "" && !valid_token(selected) { return page("400 Bad Request","Invalid device.") }
+            if selected != "" {
+                for j in 0..d.devices.len() {
+                    if d.devices[j].apple == selected { d.devices[j].apple = "" }
+                }
+            }
+            d.devices[i].apple = selected.clone()
+            if !persist(mut h,move d) { return page("503 Service Unavailable","Unable to save.") }
+            let _ = try std.sys.Fs.remove("$folder/$hash.push")
+            return redirect(n)
+        }
+        let html = "<p>Direct message alerts expire with this session. Only a generic notification is sent through Apple.</p>"
+        if valid_token(token) && token != d.devices[i].apple {
+            html.push("$form<input type=hidden name=token value='$token'><button>Enable alerts for this iPhone</button></form>")
+        } else if d.devices[i].apple == "" {
+            html.push("<p>After signing in, enable Register for alerts in iOS Settings and relaunch Pulse on a trusted HTTPS host.</p>")
+        }
+        if d.devices[i].apple != "" { html.push("$form<button>Disable alerts</button></form>") }
+        return settings_card("Notifications",html,n)
+    }
+    page("403 Forbidden","Session unavailable.")
+}
+@derive(std.Json)
+pub struct PushJob { token: str, expires: u64 }
+fn notify_changes(root: str,previous: Store,d: Store,now: u64) needs {std.sys.Fs} {
+    for old in previous.devices {
+        if old.apple == "" { continue }
+        let path = "$root/push/${old.hash}.push"
+        let live = false
+        for device in d.devices { if device.hash == old.hash && device.apple == old.apple && device.expires > now { live = true; break } }
+        if !live { let _ = try std.sys.Fs.remove(path); continue }
+        for j in previous.world.posts.len()..d.world.posts.len() {
+            let p = d.world.posts[j]
+            let r = room_at(d.world,p.room)
+            if p.author != 0 && p.author != old.user && r.space == 0 && allowed(d.world,r,old.user) && !unavailable(d,old.user,p.author) {
+                let job = PushJob {token: old.apple.clone(),expires: std.num.min(now+120,old.expires)}
+                let _ = save(path,std.json.encode(job))
+                break
+            }
+        }
+    }
+}
+// Run explicitly as a separate process, never on the socket loop.
+fn pipe_job(root: str,program: str,args: Vec<str>,data: str) -> bool needs {std.sys.Process} {
+    let cmd = std.sys.Command {program: program.clone(),args: args.clone(),cwd: root.clone(),stdout: .Null,stderr: .Null,timeout_ns: 20000000000}
+    let child = std.sys.spawn_stdin(cmd) ?? return false
+    if (try child.write_all(data)) is .Err(_) { std.sys.PipeChild.abort(move child); return false }
+    let result = std.sys.PipeChild.close_exit(move child) ?? return false
+    if result is .Code {code} { return code == 0 }
+    false
+}
+fn deliver(root: str) -> u8 needs {std.sys.Fs,std.sys.Clock,std.sys.Process,std.sys.Stdio} {
+    let failures: u64 = 0
+    for folder in ["outbox","push"] {
+        let dir = "$root/$folder"
+        let files = std.sys.Fs.list(dir) ?? []
+        for f in files {
+            let email = folder == "outbox"
+            if f.hidden || (email && !f.name.ends_with(".eml")) || (!email && !f.name.ends_with(".push")) { continue }
+            let path = "$dir/${f.name}"
+            let raw = std.sys.Fs.read_text(path) ?? continue
+            let sent = false
+            if email {
+                if !raw.starts_with("To: ") || raw.len() > 1024 { continue }
+                let info = std.sys.Fs.stat(path) ?? continue
+                if info.modified.ns/1000000000+600 <= seconds().to_i64() { let _ = try std.sys.Fs.remove(path); continue }
+                sent = pipe_job(root,"/usr/sbin/sendmail",["-i","-t"],raw)
+            } else {
+                let job = std.json.decode<PushJob>(raw) ?? continue
+                if !valid_token(job.token) { continue }
+                if job.expires <= seconds() { sent = true }
+                else if std.sys.Fs.exists("$root/apns.pem") ?? false {
+                    let config = "url = \"https://api.sandbox.push.apple.com/3/device/${job.token}\"\n"
+                    let payload = """
+                    {"aps":{"alert":"New direct message in Pulse","sound":"default"}}
+                    """
+                    sent = pipe_job(root,"/usr/bin/curl",["-q","--fail","--silent","--http2","--max-time","15","--cert","apns.pem","-H","apns-topic: chat.pulse.blood.preview","-H","apns-push-type: alert","-H","apns-expiration: 0","--data-binary",payload.clone(),"--config","-"],config)
+                }
+            }
+            if sent {
+                if (std.sys.Fs.read_text(path) ?? "") == raw { let _ = try std.sys.Fs.remove(path) }
+            } else { failures += 1 }
+        }
+    }
+    if failures > 0 { std.sys.Stdio.eprintln("$failures delivery jobs pending."); return 11 }
+    0
+}

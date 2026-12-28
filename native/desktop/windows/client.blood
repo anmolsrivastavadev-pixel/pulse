@@ -1,0 +1,94 @@
+namespace pulse
+
+@derive(std.Json)
+pub struct World { rooms: Vec<Room> = [], posts: Vec<Post> = [], users: Vec<Person> = [] }
+@derive(std.Json)
+pub struct Response { error: str = "", me: u64 = 0, room: u64 = 0, world: World = World {} }
+struct Client {
+    addr: str, ca: str, key: str = "", snapshot: Response = Response {}
+    title: str = "Pulse   /   Connect", log: str = "", note: str = "", next: u64 = 0
+}
+struct Window {
+    frame: u64, heading: u64, feed: u64, compose: u64, password: u64, login: u64
+    back: u64, forward: u64, send: u64, status: u64
+}
+fn chat_step(mut c: Client,event: u64,secret: str,input: str) -> bool needs {std.sys.Net,std.sys.Clock,std.sys.Random} {
+    let data = c.snapshot
+    let q = Request {room: data.room,key: c.key.clone()}
+    let now = millis_now()
+    if event == 1 && data.me != 0 {
+        let _ = exchange(c.addr,Request {op: "bye",key: c.key.clone()},c.ca)
+        c.snapshot = Response {}; c.title = "Pulse   /   Connect"; c.key = ""; c.log = ""; c.note = "Signed out"
+        return true
+    }
+    if data.me == 0 {
+        if event != 1 { return false }
+        let key = std.text.ascii_lower_str(secret.trim())
+        if key.len() == 24 {
+            let bytes = std.sys.Random.bytes(32) ?? return false
+            q.key = std.enc.hex_str(bytes); q.op = "redeem"; q.body = key.clone(); q.extra = input.trim()
+        } else if key.len() == 64 && std.enc.is_lower_hex(key) { q.key = key.clone() }
+        else { c.note = "Enter a profile key or link code in the password box."; return false }
+    } else if event == 2 || event == 3 {
+        let rooms = data.world.rooms
+        for i in 0..rooms.len() {
+            if rooms[i].id == data.room {
+                let next = if event == 2 { (i+rooms.len()-1)%rooms.len() } else { (i+1)%rooms.len() }
+                q.room = rooms[next].id
+                break
+            }
+        }
+    } else if event == 4 {
+        if input.trim() == "" { return false }
+        if room_at(data.world,data.room).seal != "" { c.note = "Open this encrypted chat on your Mac."; return false }
+        q.op = "send"; q.body = input.trim()
+    } else if now < c.next { return false }
+    c.next = now+2200
+    let answer = exchange(c.addr,q,c.ca)
+    if answer.error != "" || answer.me == 0 {
+        c.note = if answer.error != "" { answer.error.clone() } else { "Session expired. Disconnect and link again." }
+        return false
+    }
+    c.key = q.key.clone()
+    let w = answer.world
+    let r = room_at(w,answer.room)
+    c.title = "Pulse    /    ${title(w,r,answer.me)}"
+    c.note = "${member(w,answer.me).name}    ·    ${w.rooms.len()} conversations    ·    ${c.addr}"
+    let lines: Vec<str> = []
+    for i in 0..w.posts.len() {
+        let p = w.posts[i]
+        if i+15 < w.posts.len() { continue }
+        let body = if r.seal != "" { "Encrypted message" } else { cut(p.body,120) }
+        lines.push("${member(w,p.author).name}    $body")
+    }
+    c.log = if lines.is_empty() { "No messages yet." } else { std.text.join(lines,"\r\n\r\n") }
+    c.snapshot = move answer
+    event == 1 || event == 4
+}
+pub fn main() -> u8 {
+    provide {std.sys.Host,Native,std.Unsafe} {
+        let args = std.os.args()
+        let target = if args.len() == 0 { LOCAL } else { args[0].clone() }
+        let ca = std.sys.Fs.read_text("ca.pem") ?? ""
+        let c = Client {addr: target.clone(),ca: move ca,note: target.clone(),log: "Sign in with a profile key or a 24-character link code from your Mac.\nUse the message box for your authenticator code when linking.\n\nCreate a profile using the Pulse host in your browser."}
+        let .Some(w) = open_window() else { return 2 }
+        defer dispose(w)
+        let last = ""
+        loop {
+            let event = events(w)
+            if event == 9 { break }
+            if event != 0 || last == "" || (c.snapshot.me != 0 && millis_now() >= c.next) {
+                let secret = if event == 1 { read(w.password) } else { "" }
+                let input = if event != 0 { read(w.compose) } else { "" }
+                if event == 1 { put(w.password,"") }
+                if (event == 2 || event == 3) && input != "" { c.note = "Send or clear your draft before changing rooms." }
+                else if chat_step(mut c,event,secret,input) { put(w.compose,"") }
+                put(w.heading,c.title); put(w.status,c.note)
+                put(w.login,if c.snapshot.me > 0 { "Disconnect" } else { "Connect" })
+                if last != c.log || last == "" { show_feed(w.feed,c.log); last = c.log.clone() }
+            }
+            pause(20)
+        }
+        0
+    }
+}

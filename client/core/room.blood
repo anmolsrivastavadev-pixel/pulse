@@ -1,0 +1,71 @@
+namespace friends
+
+// Room state is pure. JS supplies time, randomness, WebRTC and browser storage.
+@derive(std.Json)
+pub struct Post { id: str, name: str, channel: str, body: str, time: u64 }
+@derive(std.Json)
+pub struct Change { now: u64, history: Vec<Post>, incoming: Vec<Post> }
+
+fn acceptable(p: Post, now: u64) -> bool {
+    if p.time == 0 || p.time > now+300000 || p.id.len() != 32 || !std.enc.is_lower_hex(p.id) { return false }
+    if p.channel != "general" && p.channel != "games" && p.channel != "random" { return false }
+    if p.name.trim().is_empty() || p.name.len() > 96 || p.body.trim().is_empty() || p.body.len() > 4000 { return false }
+    for c in p.name.chars() {
+        if c < 32 || (c >= 8234 && c <= 8238) || (c >= 8294 && c <= 8297) { return false }
+    }
+    true
+}
+fn merge(c: Change) -> Vec<Post> {
+    let posts: Vec<Post> = []
+    let seen = Set.new<str>()
+    for batch in [c.history.clone(),c.incoming.clone()] {
+        for p in batch {
+            if acceptable(p,c.now) && seen.insert(p.id.clone()) { posts.push(p.clone()) }
+        }
+    }
+    posts.sort_by { x,y =>
+        if x.time < y.time { .Less }
+        else if x.time > y.time { .Greater }
+        else if x.id < y.id { .Less }
+        else if x.id > y.id { .Greater }
+        else { .Equal }
+    }
+    if posts.len() > 100 { return posts.slice(posts.len()-100,posts.len()) }
+    move posts
+}
+@export("reduce_room")
+pub fn reduce_room(raw: [u8],mut out: [u8]) -> u32 {
+    if raw.len() > 2097152 { return 0 }
+    let b = std.bytes.Bytes.new()
+    b.push_bytes(raw)
+    let text = b.to_str() ?? return 0
+    let change = std.json.decode<Change>(text) ?? return 0
+    if change.history.len() > 100 || change.incoming.len() > 100 { return 0 }
+    let result = std.json.encode(merge(change))
+    if result.len() > out.len() { return 0 }
+    for i in 0..result.len() { out[i] = result.byte(i) }
+    result.len().to_u32()
+}
+
+fn example() -> Post {
+    Post {id: "00000000000000000000000000000000",channel: "general",time: 100,name: "Ada",body: "hi"}
+}
+test "backfill is ordered and idempotent" {
+    let p = example()
+    let older = example()
+    older.id = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    older.time = 99
+    let merged = merge(Change {now: 110,history: [p.clone()],incoming: [p.clone(),older.clone()]})
+    assert merged.len() == 2 && merged[0].time == 99
+}
+test "reject unknown channels, blank names and future posts" {
+    let p = example()
+    p.channel = "hidden"
+    assert !acceptable(p,100)
+    p.channel = "games"
+    p.name = " "
+    assert !acceptable(p,100)
+    p.name = "Guest"
+    p.time = 400000
+    assert !acceptable(p,100)
+}

@@ -1,0 +1,83 @@
+namespace pulse
+
+@derive(Copy)
+@repr(C)
+struct Event {
+    hwnd: u64 = 0, message: u32 = 0, pad: u32 = 0, wp: u64 = 0, lp: u64 = 0
+    time: u32 = 0, x: i32 = 0, y: i32 = 0, reserved: u32 = 0
+}
+priv extern service Native {
+    fn module(name: u64) -> u64 = "GetModuleHandleW"
+    fn create(extra: u32,@ptr kind: [u16],@ptr text: [u16],style: u32,x: i32,y: i32,width: i32,height: i32,parent: u64,id: u64,instance: u64,param: u64) -> u64 = "CreateWindowExW"
+    fn set(hwnd: u64,@ptr text: [u16]) -> i32 = "SetWindowTextW"
+    fn get(hwnd: u64,@ptr mut text: [u16],cap: i32) -> i32 = "GetWindowTextW"
+    fn peek(mut msg: Event,window: u64,start: u32,end: u32,remove: u32) -> i32 = "PeekMessageW"
+    fn translate(msg: Event) -> i32 = "TranslateMessage"
+    fn dispatch(msg: Event) -> i64 = "DispatchMessageW"
+    fn alive(hwnd: u64) -> i32 = "IsWindow"
+    fn focus(hwnd: u64) -> u64 = "SetFocus"
+    fn send(hwnd: u64,msg: u32,w: u64,l: u64) -> i64 = "SendMessageW"
+    fn font(index: i32) -> u64 = "GetStockObject"
+}
+fn wide(value: str) -> Vec<u16> {
+    let units = std.utf16.utf8_to_utf16(value)
+    units.push(0)
+    move units
+}
+fn control(parent: u64,kind: str,text: str,x: i32,y: i32,width: i32,height: i32,flags: u32 = 0) -> u64 needs {Native} {
+    let style: u32 = if parent == 0 { 0x12ca0000 } else { 0x50010000 | flags }
+    let handle = Native.create(0,wide(kind),wide(text),style,x,y,width,height,parent,0,Native.module(0),0)
+    let _ = Native.send(handle,48,Native.font(17),1)
+    handle
+}
+fn open_window() -> Option<Window> needs {Native} {
+    let frame = control(0,"STATIC","Pulse",100,100,804,626)
+    if frame == 0 { return .None }
+    let _ = control(frame,"STATIC","Profile key or link code",18,20,175,24)
+    let w = Window {
+        frame, password: control(frame,"EDIT","",190,16,444,28,0x8000a0)
+        login: control(frame,"BUTTON","Connect",646,16,115,30)
+        heading: control(frame,"STATIC","Pulse",18,65,491,25)
+        back: control(frame,"BUTTON","Previous",519,57,115,30)
+        forward: control(frame,"BUTTON","Next",646,57,115,30)
+        feed: control(frame,"EDIT","",18,102,743,386,0xa00844)
+        compose: control(frame,"EDIT","",18,502,616,31,0x800080)
+        send: control(frame,"BUTTON","Send",646,502,115,31)
+        status: control(frame,"STATIC","",18,548,743,24)
+    }
+    let _ = Native.focus(w.password)
+    .Some(move w)
+}
+fn dispose(_w: Window) {}
+fn read(widget: u64) -> str needs {Native} {
+    let text: [u16;4096] = [0;4096]
+    let n = Native.get(widget,mut text,4096)
+    if n <= 0 { return "" }
+    std.utf16.utf16_to_utf8_lossy(text[0..n.to_u64()])
+}
+fn put(widget: u64,value: str) needs {Native} { let _ = Native.set(widget,wide(value)) }
+fn show_feed(widget: u64,value: str) needs {Native} {
+    put(widget,value)
+    let _ = Native.send(widget,0x115,7,0)
+}
+fn events(w: Window) -> u64 needs {Native} {
+    let msg = Event {}
+    while Native.peek(mut msg,0,0,0,1) != 0 {
+        if msg.message == 0x12 { return 9 }
+        let click = msg.message == 0x202 || (msg.message == 0x101 && msg.wp == 32)
+        if msg.message == 0x100 && msg.wp == 13 {
+            if msg.hwnd == w.password { return 1 }
+            if msg.hwnd == w.compose { return 4 }
+        }
+        let _ = Native.translate(msg)
+        let _ = Native.dispatch(msg)
+        if click {
+            if msg.hwnd == w.login { return 1 }
+            if msg.hwnd == w.back { return 2 }
+            if msg.hwnd == w.forward { return 3 }
+            if msg.hwnd == w.send { return 4 }
+        }
+    }
+    if Native.alive(w.frame) == 0 { return 9 }
+    0
+}

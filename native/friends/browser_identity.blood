@@ -1,0 +1,61 @@
+namespace pulse
+
+// An address is a private login identifier, never a publicly verified identity.
+@derive(std.Json)
+pub struct LoginRecord { id: u64, email: str, salt: str, verifier: str, verified: bool = false, challenge: str = "", sent: u64 = 0, seed: str = "", pending: str = "", expires: u64 = 0, counter: u64 = 0 }
+
+fn password_tag(password: str,salt: str) -> str {
+    let tag = std.crypto.argon2id(password,salt,19456,2,1,32) ?? return ""
+    std.enc.hex_str(tag)
+}
+fn set_password(mut d: Store,id: u64,address: str,password: str,salt: str) -> str {
+    let email = lower(address.trim())
+    if id == 0 || id > d.hashes.len() { return "Account unavailable." }
+    let parts = email.split("@")
+    if !valid(email,254) || parts.len() != 2 || parts[0] == "" || !parts[1].contains(".") || email.contains(" ") {
+        return "Enter an email address to use as your sign-in name."
+    }
+    if password.len() < 15 || password.len() > 256 { return "Choose a password between 15 and 256 bytes." }
+    for entry in d.credentials { if entry.email == email && entry.id != id { return "Address unavailable." } }
+    let verifier = password_tag(password,salt)
+    if verifier.len() != 64 { return "Unable to store a password." }
+    let replacement = LoginRecord {id,email: email.clone(),salt: salt.clone(),verifier: move verifier}
+    for previous in d.credentials {
+        if previous.id == id {
+            replacement.verified = previous.verified && previous.email == email
+            replacement.seed = previous.seed.clone()
+            replacement.counter = previous.counter
+        }
+    }
+    d.credentials.retain { x => x.id != id }
+    d.credentials.push(move replacement)
+    ""
+}
+fn password_user(d: Store,address: str,password: str) -> u64 {
+    if password.len() < 15 || password.len() > 256 { return 0 }
+    let email = lower(address.trim())
+    for entry in d.credentials {
+        if entry.email == email {
+            let actual = password_tag(password,entry.salt)
+            if actual.len() == 64 && std.crypto.ct_eq(actual,entry.verifier) { return entry.id }
+            return 0
+        }
+    }
+    let _ = password_tag(password,"00000000000000000000000000000000")
+    0
+}
+fn invite_code(raw: str) -> str {
+    if raw.len() == 16 && std.enc.is_lower_hex(raw) { return raw.clone() }
+    ""
+}
+fn invite_prompt(d: Store,code: str,csrf: str) -> str {
+    if code != "" {
+        for g in d.world.spaces {
+            if g.invite == code {
+                let form = web_form("join",2,csrf)
+                return shell("<main class=signin><section class=card><b class=brand>Pulse</b><h1>Join ${escape(g.title)}?</h1><p>Accept to see this server’s channels and chat history.</p>$form<input type=hidden name=body value='$code'><button>Accept invite</button></form><p><a href='/'>Cancel</a></p></section></main>",false)
+            }
+        }
+    }
+    shell("<main class=signin><section class=card><h1>Invite unavailable</h1><a href='/'>Back to Pulse</a></section></main>",false)
+}

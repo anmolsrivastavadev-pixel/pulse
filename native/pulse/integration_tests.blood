@@ -1,0 +1,45 @@
+namespace pulse
+
+// Set PULSE_TEST_ENDPOINT to a disposable loopback host to exercise both sides.
+fn wire_test(addr: str) needs {std.sys.Net,std.sys.Clock,std.sys.Process,std.sys.Stdio,std.sys.Random} {
+    let a = digest("sender")
+    let b = digest("receiver")
+    assert exchange(addr,Request {key: a.clone(),op: "register",body: "Sender"}).me == 1
+    assert exchange(addr,Request {key: b.clone(),op: "register",body: "Receiver"}).me == 2
+    let dm = exchange(addr,Request {key: a.clone(),op: "dm",target: 2}).room
+    assert dm > 4
+    let sent = exchange(addr,Request {key: b.clone(),room: dm,op: "send",body: "Hello from the second client ✨"})
+    assert sent.error == ""
+    let check = exchange(addr,Request {key: a.clone(),room: dm})
+    assert check.world.posts[check.world.posts.len()-1].body == "Hello from the second client ✨"
+    let rgba = Vec.filled<u8>(320*180*4,197)
+    let source = image.Image {w: 320,h: 180,pixels: move rgba}
+    let jpeg = image.jpeg_encode_420(source,62) ?? []
+    let pcm = Vec.filled<u8>(FRAME*2,0)
+    assert jpeg.len() > 200
+    let cursor: u64 = 0
+    for _i in 0..8u64 {
+        let res = exchange(addr,Request {key: a.clone(),room: dm,voice: dm,media: std.enc.hex_str(jpeg),extra: std.enc.hex_str(pcm),kind: "camera",epoch: 1})
+        assert res.error == ""
+        let rx = exchange(addr,Request {key: b.clone(),room: dm,voice: dm,cursor})
+        assert rx.frames.len() == 1
+        cursor = rx.frames[0].id
+        let bytes = std.enc.hex_decode_vec(rx.frames[0].data) ?? []
+        assert bytes.len() == jpeg.len()
+        assert rx.frames[0].audio == std.enc.hex_str(pcm)
+        let decoded = image.jpeg_decode(bytes,image.Caps.default(),8) ?? image.Image {w: 0,h: 0,pixels: []}
+        assert decoded.w == 320 && decoded.h == 180
+    }
+}
+test "optional loopback round trip with generated JPEG frames and silent audio" {
+    provide {std.sys.Host} {
+        let envelope = Request {voice: 5,epoch: 1,kind: "voice",media: "abbc"}
+        let decoded = std.json.decode<Request>(std.json.encode(envelope)) ?? Request {}
+        assert decoded.voice == 5 && decoded.media == "abbc"
+        if std.sys.Env.var("PULSE_TEST_ENDPOINT") is .Some(addr) {
+            assert addr.starts_with("127.0.0.1:")
+            wire_test(addr)
+        }
+    }
+}
+

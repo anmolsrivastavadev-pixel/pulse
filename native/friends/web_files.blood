@@ -1,0 +1,79 @@
+namespace pulse
+
+fn text_bytes(raw: [u8]) -> str {
+    let b = std.bytes.Bytes.new()
+    b.push_bytes(raw)
+    b.to_str() ?? ""
+}
+fn upload_complete(raw: [u8]) -> bool {
+    if raw.len() > 4259840 { return true }
+    let end = std.bytes.find(raw,0,std.num.min(16384u64,raw.len()),"\r\n\r\n")
+    if end+4 > raw.len() || end >= 16384 { return raw.len() > 16384 }
+    let head = text_bytes(raw[0..end])
+    let n = std.num.parse_u64(header(head,"content-length")) ?? 0
+    n > 4243456 || raw.len()-end-4 >= n
+}
+
+// Only accept the two fields submitted by Pulse. Never treat file bytes as UTF-8.
+fn upload(mut h: Runtime,raw: [u8],secure: bool) -> str needs {std.sys.Clock,std.sys.Fs} {
+    let bad = page("400 Bad Request","Choose a file between 1 byte and 4 MiB.")
+    let denied = page("403 Forbidden","Sign in again or reload the conversation.")
+    let end = std.bytes.find(raw,0,raw.len(),"\r\n\r\n")
+    if raw.len() > 4259840 || end >= 16384 || end+4 >= raw.len() { return bad }
+    let head = text_bytes(raw[0..end])
+    if !head.starts_with("POST /upload?room=") { return bad }
+    let fields = head.lines()[0].split(" ")
+    if fields.len() != 3 { return bad }
+    let room = std.num.parse_u64(fields[1][13..fields[1].len()]) ?? return bad
+    let host = lower(header(head,"host"))
+    if host == "" || (!secure && !loopback(host) && !host.starts_with("localhost:")) { return denied }
+    let origin = if secure { "https://$host" } else { "http://$host" }
+    if header(head,"origin") != origin { return denied }
+    let key = cookie_value(header(head,"cookie"),if secure { "__Host-pulse" } else { "pulse_friends_host" })
+    if key.len() != 64 || linked_user(h.store,key,seconds()) == 0 { return denied }
+    let mime = header(head,"content-type").split("boundary=")
+    if mime.len() != 2 || mime[0].trim() != "multipart/form-data;" || !valid(mime[1],80) { return bad }
+    let boundary = "--${mime[1]}"
+    let body = raw[end+4..raw.len()]
+    if (std.num.parse_u64(header(head,"content-length")) ?? 0) != body.len() { return bad }
+    let csrf = digest("pulse/form/$key")
+    let prefix = "$boundary\r\nContent-Disposition: form-data; name=\"csrf\"\r\n\r\n$csrf\r\n$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\""
+    if !std.bytes.starts_with(body,prefix) { return denied }
+    let mid = std.bytes.find(body,prefix.len(),body.len(),"\r\n\r\n")
+    if mid+4 >= body.len() || mid-prefix.len() > 1024 { return bad }
+    let detail = text_bytes(body[prefix.len()..mid])
+    let idx = detail.find("\"") ?? return bad
+    let name = detail[0..idx].clone().replace("/","-").replace("\\","-").replace(":","-")
+    if !valid(name,200) || name.starts_with("/") || name == "." || name == ".." { return bad }
+    let footer = "\r\n$boundary--"
+    let finish = std.bytes.rfind(body,footer) ?? return bad
+    if finish <= mid+4 || finish-mid-4 > 4194304 { return bad }
+    let trailer = body[finish+footer.len()..body.len()]
+    if trailer.len() != 0 && (trailer.len() != 2 || !std.bytes.starts_with(trailer,"\r\n")) { return bad }
+    let q = Request {op: "send",room,key: key.clone(),body: name.clone(),file: std.enc.hex_str(body[mid+4..finish])}
+    let res = service(mut h,q)
+    if res.error != "" { return page("409 Conflict",escape(res.error)) }
+    redirect(room)
+}
+fn file_form(n: u64,csrf: str) -> str {
+    "<details class=sharing><summary>Share a file</summary><form method=post enctype='multipart/form-data' action='/upload?room=$n'><input type=hidden name=csrf value='$csrf'><input name=file required type=file aria-label='Choose a file'><button class=quiet>Upload · 4 MiB max</button></form></details>"
+}
+fn file_card(mut h: Runtime,mut q: Request,id: u64) -> str needs {std.sys.Clock,std.sys.Fs} {
+    q.target = id
+    q.op = "download"
+    if id < h.store.serial { q.before = id+1 }
+    let res = service(mut h,q)
+    if !res.error.is_empty() || res.payload == "" { return page("403 Forbidden","File unavailable") }
+    let bytes = std.enc.hex_decode_vec(res.payload) ?? return page("404 Not Found","File unavailable")
+    let title = "attachment"
+    for p in res.world.posts { if p.id == id { title = escape(p.body) } }
+    let mime = if std.bytes.starts_with(bytes,b"\x89PNG\r\n\x1a\n") { "image/png" }
+        else if std.bytes.starts_with(bytes,b"\xff\xd8\xff") { "image/jpeg" }
+        else if std.bytes.starts_with(bytes,"GIF89a") || std.bytes.starts_with(bytes,"GIF87a") { "image/gif" }
+        else { "application/octet-stream" }
+    let data = "data:$mime;base64,${std.enc.base64_str(bytes,.Standard)}"
+    let html = "<main class=signin><section class=card><a href='/?room=${q.room}'>← Back to chat</a><h2 style='overflow-wrap:anywhere'>$title</h2>"
+    if mime.starts_with("image/") { html.push("<img style='width:100%' alt='Attachment preview' src='$data'>") }
+    html.push("<a class=next download='$title' href='$data'>Download · ${bytes.len()} bytes</a></section></main>")
+    page("200 OK",shell(html,false))
+}

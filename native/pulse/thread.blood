@@ -1,0 +1,145 @@
+namespace pulse
+
+fn timestamp(n: u64) -> str {
+    let t = std.time.format_rfc3339(std.time.Timestamp {ns: n.to_i64()*1000000000})
+    "${t[5..10]}   ${t[11..16]} UTC"
+}
+fn message(s: State,p: Post,g: Space,mut v: ui.View<Msg>) {
+    let person = member(s.data.world,p.author)
+    let a = accent(s)
+    let active = s.selected == p.id
+    let compact = s.prefs.compact
+    let ping = p.author != s.data.me && p.body.contains("@${member(s.data.world,s.data.me).name}")
+    let mine = p.author == s.data.me
+    let mod = admin(g,s.data.me)
+    v.row("msg${p.id}",ui.Box {gap: 12.0,pad: ui.Insets.xy(10.0,if compact { 3.0 } else { 9.0 }),style: flat(mut v,if active { CARD } else if ping { 0x34232d } else { BASE },10.0)}) {mut v =>
+        avatar(mut v,person,if compact { 26.0 } else { 36.0 })
+        if p.author != 0 { v.on_click(if mine { act("profile") } else { act("person",p.author) }) }
+        v.col("text",ui.Box {gap: 5.0}) {mut v =>
+            if p.reply != 0 {
+                let hint = "Earlier message"
+                for old in s.data.world.posts { if old.id == p.reply { hint = cut(old.body,42) } }
+                txt(mut v,"↳  $hint",12.0,MUTED)
+            }
+            v.row("who",ui.Box.row(9.0)) {mut v =>
+                txt(mut v,person.name,14.0,INK,true)
+                if person.id == 0 { txt(mut v,"BOT",10.0,a,true) }
+                txt(mut v,timestamp(p.time),11.0,MUTED)
+                if p.edited { txt(mut v,"edited",11.0,MUTED) }
+                if p.pinned { symbol(mut v,"pin.fill",12.0,a) }
+            }
+            if p.file != "" { btn(mut v,"file","↓   ${cut(p.body,30)}",act("download",p.id)) }
+            else { formatted(mut v,p.body,compact) }
+            if p.hearts.len() > 0 { btn(mut v,"hearts","♥  ${p.hearts.len()}",act("react",p.id),LINE,if p.hearts.contains(s.data.me) { a } else { SOFT }) }
+            if active {
+                v.row("actions",ui.Box.row(5.0)) {mut v =>
+                    tool(mut v,"heart","heart.fill",act("react",p.id),BASE,a)
+                    tool(mut v,"reply","arrowshape.turn.up.left",act("reply",p.id))
+                    if g.id != 0 { tool(mut v,"thread","text.bubble",act("thread",p.id)) }
+                    if mod || g.id == 0 { tool(mut v,"pin","pin",act("pin",p.id)) }
+                    if mine && p.file == "" { tool(mut v,"edit","pencil",act("edit",p.id)) }
+                    if !mine && g.id != 0 { tool(mut v,"flag","flag",act("report",p.id)) }
+                    if mine || mod { tool(mut v,"del","trash",act("delete",p.id),BASE,0xff8294) }
+                }
+            }
+        }
+        tool(mut v,"options","ellipsis",act("select",p.id),if active { CARD } else { BASE },MUTED)
+    }
+}
+fn thread_view(s: State,r: Room,g: Space,mut v: ui.View<Msg>) {
+    let a = accent(s)
+    let label = title(s.data.world,r,s.data.me)
+    let wide = v.width() > 870.0
+    v.col("thread",ui.Box {h: .Fill}) {mut v =>
+        v.row("bar",ui.Box {h: .Fixed(64.0),align: .Center,pad: ui.Insets.xy(21.0,0.0),gap: 10.0}) {mut v =>
+            symbol(mut v,if r.space == 0 { "bubble.left" } else { "number" },19.0,MUTED)
+            txt(mut v,cut(label,19),17.0,INK,true); v.space()
+            if wide {
+                v.row("filter",ui.Box {w: .Fixed(158.0),align: .Center,gap: 5.0,style: flat(mut v,CARD,9.0),pad: ui.Insets.xy(9.0,0.0)}) {mut v =>
+                    symbol(mut v,"magnifyingglass",14.0,MUTED)
+                    input(mut v,"filter","Search",s.query,3)
+                }
+            }
+            if r.space == 0 && r.people.len() == 2 { tool(mut v,"sealed","lock.fill",act("sealed"),CARD,if r.seal == "" { MUTED } else { a }) }
+            if r.seal == "" && r.people.len() != 1 { tool(mut v,"call","phone.fill",act("call"),if s.voice == 0 { BASE } else { a },if s.voice == 0 { SOFT } else { INK }) }
+            tool(mut v,"pins","pin",act("pins"),if s.pins { CARD } else { BASE },if s.pins { a } else { SOFT })
+            tool(mut v,"people","person.2",act("people"),if s.people { CARD } else { BASE })
+        }
+        line(mut v,"line")
+        if s.voice != 0 { call_bar(s,mut v) }
+        let posts = s.data.world.posts
+        v.scroll("stream${r.id}",ui.Box {h: .Fill,pad: ui.Insets.xy(15.0,18.0),gap: 3.0}) {mut v =>
+            if s.limit < posts.len() { btn(mut v,"more","Show older messages",act("more")) }
+            else if s.data.earlier { btn(mut v,"earlier","Previous 60",act("earlier")) }
+            if posts.len() == 0 && s.query == "" && !s.pins {
+                v.col("start",ui.Box {gap: 14.0,pad: ui.Insets.xy(14.0,26.0)}) {mut v =>
+                    v.row("mark",ui.Box {w: .Fixed(66.0),h: .Fixed(66.0),align: .Center,justify: .Center,style: flat(mut v,CARD,21.0)}) {mut v => brand(mut v,a,1.15) }
+                    prose(mut v,"greeting",if r.space == 0 { "Chat with $label" } else { "Welcome to #$label" },26.0,INK)
+                    prose(mut v,"help",if r.space == 0 { "Only people in this chat can see these messages." } else { "Send the first message, share a file, or type /help to see what the Pulse bot can do." },15.0,MUTED)
+                    if r.space != 0 {
+                        v.row("cta",ui.Box.row(10.0)) {mut v =>
+                            btn(mut v,"add","Invite people",act("invite"),a)
+                            if admin(g,s.data.me) { btn(mut v,"new","New channel",act("channel")) }
+                        }
+                    }
+                }
+            }
+            let shown: u64 = 0
+            for i in 0..posts.len() {
+                let p = posts[i]
+                if i + s.limit >= posts.len() && (!s.pins || p.pinned) && lower(p.body).contains(lower(s.query)) {
+                    message(s,p,g,mut v)
+                    shown += 1
+                }
+            }
+            if shown == 0 && (s.pins || s.query != "") { txt(mut v,if s.pins { "No matching pins" } else { "No matches" },15.0,MUTED) }
+        }
+        v.col("bottom",ui.Box {pad: ui.Insets.xy(21.0,15.0),gap: 8.0}) {mut v =>
+            if s.before != 0 || s.limit > 7 { btn(mut v,"latest","Back to latest",act("latest")) }
+            if s.note != "" { prose(mut v,"note",s.note,13.0,0xff9aae) }
+            if s.reply > 0 || s.edit > 0 {
+                v.row("reply",ui.Box.row(8.0)) {mut v =>
+                    txt(mut v,if s.edit > 0 { "Editing message" } else { "Replying to message" },13.0,SOFT)
+                    tool(mut v,"close","xmark",act("close"))
+                }
+            }
+            if s.emoji { emoji_row(mut v) }
+            if r.locked && !admin(g,s.data.me) { txt(mut v,"This channel is read-only.",14.0,MUTED) } else {
+            v.row("composebar",ui.Box {align: .Center,gap: 6.0,style: flat(mut v,CARD,13.0),pad: ui.Insets.all(8.0)}) {mut v =>
+                if r.seal == "" { tool(mut v,"attach","paperclip",act("attach"),CARD,MUTED) } else { tool(mut v,"key","lock.fill",act("sealed"),CARD,a) }
+                input(mut v,"compose","Message $label",s.draft,1)
+                tool(mut v,"emojis","face.smiling",act("emojis"),CARD,SOFT)
+                tool(mut v,"send","arrow.up",act("submit"),a,INK)
+            }
+            }
+            let status = if r.space == 0 { "Direct message" } else { "Message #$label" }
+            for p in s.data.world.users { if p.id != s.data.me && p.typing == r.id { status = "${p.name} is typing…" } }
+            v.row("tips",ui.Box.row(6.0)) {mut v =>
+                txt(mut v,cut(status,32),11.0,MUTED); v.space(); txt(mut v,"Return to send",11.0,MUTED)
+            }
+        }
+    }
+}
+
+
+fn call_bar(s: State,mut v: ui.View<Msg>) {
+    let a = accent(s)
+    v.col("callStrip",ui.Box {pad: ui.Insets.xy(20.0,12.0),gap: 9.0,style: flat(mut v,PANEL)}) {mut v =>
+        v.row("controls",ui.Box.row(8.0)) {mut v =>
+            let count: u64 = 0
+            for u in s.data.world.users { if u.talking == s.voice { count += 1 } }
+            txt(mut v,"Call  ·  $count",14.0,GREEN,true)
+            v.space()
+            tool(mut v,"mic",if s.mode == "" { "mic.slash" } else { "mic" },act(if s.mode == "" { "voice" } else { s.mode.clone() }),if s.mode != "" { a } else { CARD })
+            tool(mut v,"camera","video.fill",act("camera"),if s.mode == "camera" { a } else { CARD })
+            tool(mut v,"screen","rectangle.on.rectangle",act("screen"),if s.mode == "screen" { a } else { CARD })
+            btn(mut v,"leave","Leave",act("call"),0xb32949)
+        }
+        prose(mut v,"disclosure",match s.mode {
+            "screen" => "Sharing the main screen and microphone. Click either control to stop."
+            "camera" => "Sharing the camera and microphone. Click either control to stop."
+            "voice" => "Microphone on. Camera and screen sharing also include your microphone."
+            _ => "Listening only. Camera and screen sharing also turn on your microphone."
+        },12.0,SOFT)
+    }
+}

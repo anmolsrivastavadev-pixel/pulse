@@ -1,0 +1,7 @@
+Package {
+    name: "pulse_android"
+    entry: "pulse_android.main"
+    version: "0.11.0"
+    toolchain: "0.0.25"
+    ffi: Ffi { symbols: ["ANativeActivity_onCreate", "@indirect"] }
+}

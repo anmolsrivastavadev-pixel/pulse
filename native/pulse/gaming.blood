@@ -1,0 +1,51 @@
+namespace pulse
+
+fn detect_game() -> str needs {AV} {
+    let workspace = AV.send(AV.cls(c"NSWorkspace"),AV.sel(c"sharedWorkspace"))
+    let active = AV.send(workspace,AV.sel(c"frontmostApplication"))
+    let bundle = AV.send(active,AV.sel(c"bundleIdentifier"))
+    if bundle == 0 { return "" }
+    let equal = AV.sel(c"isEqualToString:")
+    if AV.one(bundle,equal,ns(c"com.roblox.RobloxPlayer")) & 255 != 0 { return "Roblox" }
+    if AV.one(bundle,equal,ns(c"com.blizzard.worldofwarcraft")) & 255 != 0 { return "World of Warcraft" }
+    if AV.one(bundle,equal,ns(c"com.valvesoftware.dota2")) & 255 != 0 { return "Dota 2" }
+    if AV.one(bundle,equal,ns(c"com.ReLogic.Terraria")) & 255 != 0 { return "Terraria" }
+    if AV.one(bundle,equal,ns(c"com.riotgames.LeagueofLegends.GameClient")) & 255 != 0 { return "League of Legends" }
+    ""
+}
+fn gaming_tick(mut s: State,mut d: Devices) needs {AV,std.sys.Clock} {
+    if !s.gaming || s.data.me == 0 {
+        if d.overlay.window != 0 { close_video(mut d.overlay) }
+        return
+    }
+    let now = millis_now()
+    if d.scanned+1100 > now { return }
+    d.scanned = now
+    let pool = AV.pool()
+    defer AV.drain(pool)
+    let game = detect_game()
+    if s.game != game { s.game = game.clone(); s.immediate = true }
+    if game == "" { close_video(mut d.overlay); return }
+    if d.overlay.window == 0 {
+        let panel = make_obj(c"NSPanel")
+        let view = make_obj(c"NSTextField")
+        d.overlay = Screen {window: panel,view}
+        let _ = AV.one(panel,AV.sel(c"setReleasedWhenClosed:"),0)
+        let _ = AV.one(panel,AV.sel(c"setStyleMask:"),128)
+        let _ = AV.one(panel,AV.sel(c"setHidesOnDeactivate:"),0)
+        let _ = AV.one(panel,AV.sel(c"setIgnoresMouseEvents:"),1)
+        let _ = AV.one(panel,AV.sel(c"setCollectionBehavior:"),257)
+        let _ = AV.one(panel,AV.sel(c"setLevel:"),3)
+        let _ = AV.one(view,AV.sel(c"setEditable:"),0)
+        let _ = AV.one(view,AV.sel(c"setAlignment:"),1)
+        let _ = AV.one(panel,AV.sel(c"setContentView:"),view)
+        AV.size(panel,AV.sel(c"setContentSize:"),308.0,29.0)
+        AV.size(panel,AV.sel(c"setFrameOrigin:"),30.0,55.0)
+        let _ = AV.send(panel,AV.sel(c"orderFrontRegardless"))
+    }
+    let voice = if s.voice == 0 { "Chat" } else if s.mode == "" { "Muted" } else { "Live" }
+    provide {std.mem.Arena} {
+        let text = std.ffi.CStr.from_str("Pulse   ·   $game   ·   $voice   ·   ${s.unread} unread") ?? c"Pulse"
+        let _ = AV.one(d.overlay.view,AV.sel(c"setStringValue:"),ns(text))
+    }
+}

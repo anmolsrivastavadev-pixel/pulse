@@ -1,0 +1,166 @@
+namespace pulse
+
+const INK: u32 = 0xf5f5fb
+const MUTED: u32 = 0x999aaa
+const SOFT: u32 = 0xc7c7d4
+const GREEN: u32 = 0x55dba2
+const LINE: u32 = 0x2b2b35
+const BASE: u32 = 0x18181f
+const PANEL: u32 = 0x121218
+const RAIL: u32 = 0x0d0d12
+const CARD: u32 = 0x22222c
+
+fn rgb(n: u32) -> ui.Color { ui.Color.from_rgb(n,1.0) }
+fn tone(i: u64) -> u32 {
+    match i % 6 { 0 => 0xff365d, 1 => 0x9272fc, 2 => 0x27b899, 3 => 0x438ff5, 4 => 0xd7783b, _ => 0xd662b0 }
+}
+fn accent(s: State) -> u32 { tone(s.prefs.theme) }
+fn flat(mut v: ui.View<Msg>, n: u32, r: f32 = 0.0) -> ui.StyleId {
+    v.style(ui.Style {bg: .Some(rgb(n)),radius: r})
+}
+fn tile(mut v: ui.View<Msg>, n: u32, r: f32 = 9.0) -> ui.StyleId {
+    v.style(ui.Style {bg: .Some(rgb(n)),radius: r,hover_bg: .Some(rgb(0x32323f)),pressed_bg: .Some(rgb(0x414152))})
+}
+fn typeface(px: f32,b: bool) -> ui.Font { ui.Font.sized(px,if b { ui.FACE_SEMIBOLD } else { 0 }) }
+fn txt(mut v: ui.View<Msg>,t: str,px: f32,n: u32,b: bool = false) {
+    v.label_styled(t,v.style(ui.Style {font: typeface(px,b),color: .Some(rgb(n))}))
+}
+fn prose(mut v: ui.View<Msg>,k: str,t: str,px: f32,n: u32) {
+    v.text_box(k,t,.Fill,.Hug,v.style(ui.Style {font: typeface(px,false),color: .Some(rgb(n))}))
+}
+fn symbol(mut v: ui.View<Msg>,icon: str,px: f32,n: u32) {
+    v.icon(icon,icon,ui.Size {w: px,h: px},ui.IconSpec {tint: .Color {color: rgb(n)},weight: 1})
+}
+fn line(mut v: ui.View<Msg>,k: str) { v.rect(k,ui.Box {h: .Fixed(1.0),style: flat(mut v,LINE)}) }
+fn gap(mut v: ui.View<Msg>,k: str,h: f32) { v.spacer(k,.Fixed(1.0),.Fixed(h)) }
+fn btn(mut v: ui.View<Msg>,k: str,label: str,move m: Msg,bg: u32 = CARD,fg: u32 = INK) {
+    let st = v.style(ui.Style {bg: .Some(rgb(bg)),hover_bg: .Some(rgb(bg).mix_srgb(rgb(INK),0.12)),radius: 8.0,
+        color: .Some(rgb(fg)),font: typeface(13.0,true),pad: ui.Insets.xy(12.0,7.0)})
+    v.button_box(k,label,.Hug,.Fixed(33.0),st,move m)
+}
+fn tool(mut v: ui.View<Msg>,k: str,icon: str,move m: Msg,bg: u32 = BASE,fg: u32 = SOFT) {
+    v.row(k,ui.Box {w: .Fixed(34.0),h: .Fixed(34.0),align: .Center,justify: .Center,style: tile(mut v,bg)}) {mut v => symbol(mut v,icon,17.0,fg)}
+    v.on_click(move m)
+    v.describe_click_label(match k {
+        "emojis" => "Choose emoji", "thread" => "Start a thread", "options" => "Message actions", "add" => "Create server", "join" => "Join server", "create" => "New channel",
+        "invite" => "Invite people", "prefs" => "Profile and appearance", "people" => "Toggle members",
+        "call" => "Join or leave call", "send" => "Send", "attach" => "Share file", "pins" => "Show pinned messages",
+        "mic" => "Microphone", "camera" => "Share camera and microphone", "screen" => "Share main screen and microphone",
+        "sealed" => "Private chat", "key" => "Unlock private chat", "heart" => "React", "group" => "Start group", "dm" => "Direct message", _ => k.clone()
+    })
+}
+fn input(mut v: ui.View<Msg>,k: str,hint: str,value: str,kind: u64 = 0,w: ui.Sizing = .Fill) {
+    let st = v.style(ui.Style {bg: .Some(rgb(CARD)),radius: 9.0,color: .Some(rgb(INK)),font: typeface(14.0,false),pad: ui.Insets.xy(10.0,6.0)})
+    let spec = ui.FieldSpec {w,h: .Fixed(37.0),style: st}
+    match kind {
+        1 => v.field(k,hint,value,spec,{move t => Msg.Draft(move t)})
+        2 => v.field(k,hint,value,spec,{move t => Msg.Second(move t)})
+        3 => v.field(k,hint,value,spec,{move t => Msg.Search(move t)})
+        _ => v.field(k,hint,value,spec,{move t => Msg.Field(move t)})
+    }
+}
+fn cut(t: str,n: u64) -> str {
+    if t.len() <= n { return t.clone() }
+    "${t[0..t.floor_char_boundary(n)]}…"
+}
+fn initial(t: str) -> str {
+    if t.is_empty() { return "?" }
+    let i: u64 = 1
+    while i < t.len() && !t.is_char_boundary(i) { i += 1 }
+    std.text.ascii_upper_str(t[0..i].clone())
+}
+fn avatar(mut v: ui.View<Msg>,p: Person,px: f32) {
+    v.row("avatar",ui.Box {w: .Fixed(px),h: .Fixed(px),align: .Center,justify: .Center,style: flat(mut v,tone(p.tint),px / 2.0)}) {mut v =>
+        txt(mut v,initial(p.name),px * 0.43,INK,true)
+    }
+}
+fn brand(mut v: ui.View<Msg>,n: u32,scale: f32) {
+    let bars: Vec<f32> = [7.0,15.0,30.0,19.0,10.0,23.0,12.0]
+    v.row("beat",ui.Box {w: .Hug,align: .Center,gap: 2.0 * scale}) {mut v =>
+        for i in 0..bars.len() {
+            v.rect("b$i",ui.Box {w: .Fixed(3.2 * scale),h: .Fixed(bars[i] * scale),style: flat(mut v,n,2.0 * scale)})
+        }
+    }
+}
+fn welcome(s: State,mut v: ui.View<Msg>) {
+    let a = accent(s)
+    v.row("welcome",ui.Box {h: .Fill,align: .Center,justify: .Center,style: flat(mut v,RAIL)}) {mut v =>
+        v.row("card",ui.Box {w: .Fixed(824.0),h: .Fixed(502.0),style: flat(mut v,BASE,22.0)}) {mut v =>
+            v.col("art",ui.Box {w: .Fixed(383.0),h: .Fill,pad: ui.Insets.all(36.0),style: flat(mut v,0x21151f,22.0)}) {mut v =>
+                v.row("wordmark",ui.Box.row(10.0)) {mut v => brand(mut v,a,0.9); txt(mut v,"Pulse",25.0,INK,true) }
+                v.space()
+                let wave: Vec<f32> = [8.0,18.0,26.0,12.0,21.0,46.0,74.0,42.0,26.0,56.0,118.0,168.0,122.0,75.0,44.0,27.0,49.0,90.0,64.0,34.0,24.0,46.0,21.0,13.0,7.0]
+                v.row("wave",ui.Box {h: .Fixed(186.0),align: .Center,justify: .Center,gap: 5.0}) {mut v =>
+                    for i in 0..wave.len() {
+                        let style = v.style(ui.Style {bg: .Some(rgb(a).mix_srgb(rgb(0xffbb93),i.to_f32()/36.0)),radius: 4.0})
+                        v.rect("tick$i",ui.Box {w: .Fixed(7.0),h: .Fixed(wave[i]),style})
+                    }
+                }
+                v.space()
+                txt(mut v,"Stay in sync.",32.0,INK,true)
+                gap(mut v,"small",8.0)
+                txt(mut v,"Your people, all in one place.",15.0,SOFT)
+            }
+            v.col("start",ui.Box {h: .Fill,pad: ui.Insets.all(42.0),justify: .Center,gap: 14.0}) {mut v =>
+                if s.page == "import" {
+                    txt(mut v,"Import a web profile",23.0,INK,true)
+                    prose(mut v,"host","Only paste your private profile key if you trust this host. The input is visible and saved locally.",14.0,SOFT)
+                    prose(mut v,"origin",s.addr,14.0,INK)
+                    input(mut v,"secret","64-character profile key",s.field)
+                    if s.note != "" { prose(mut v,"error",s.note,13.0,0xff8c99) }
+                    v.row("actions",ui.Box.row(10.0)) {mut v =>
+                        btn(mut v,"ok","Import",act("submit"),a)
+                        btn(mut v,"cancel","Cancel",act("close"))
+                    }
+                } else if s.page == "host" {
+                    txt(mut v,"Connect to a host",23.0,INK,true)
+                    prose(mut v,"info","For remote hosts use tls://name@IP:port with a trusted ca.pem. Plain connections work only on loopback.",14.0,SOFT)
+                    input(mut v,"address","IP address and port",s.field)
+                    v.row("actions",ui.Box.row(10.0)) {mut v =>
+                        btn(mut v,"ok","Use address",act("submit"),a)
+                        btn(mut v,"cancel","Cancel",act("close"))
+                    }
+                    if s.note != "" { prose(mut v,"error",s.note,13.0,0xff8c99) }
+                } else {
+                let again = false
+                for x in s.prefs.accounts { if x.addr == s.addr { again = true } }
+                txt(mut v,if again { "Welcome back" } else { "Join Pulse" },27.0,INK,true)
+                if again {
+                    v.scroll("accounts",ui.Box {h: .Fixed(110.0),gap: 6.0}) {mut v =>
+                        for i in 0..s.prefs.accounts.len() {
+                            let x = s.prefs.accounts[i]
+                            if x.addr == s.addr {
+                                v.row("acc$i",ui.Box {align: .Center,pad: ui.Insets.all(10.0),gap: 12.0,style: tile(mut v,CARD)}) {mut v =>
+                                    avatar(mut v,Person {name: x.name.clone(),tint: i+1},30.0)
+                                    txt(mut v,x.name,15.0,INK,true); v.space(); symbol(mut v,"arrow.right",16.0,MUTED)
+                                }
+                                v.on_click(act("login",i))
+                            }
+                        }
+                    }
+                } else { prose(mut v,"hint",if s.addr == LOCAL { "Choose a name, then click Try a chat to meet the practice bot. Profiles are shared with anyone using this Mac login." } else { "Choose a name. Anyone using this Mac login can open your saved profiles." },15.0,SOFT) }
+                gap(mut v,"pad",3.0)
+                txt(mut v,if again { "NEW PROFILE" } else { "DISPLAY NAME" },11.0,MUTED,true)
+                input(mut v,"name","Display name",s.field)
+                v.row("go",ui.Box {h: .Fixed(42.0),align: .Center,justify: .Center,gap: 9.0,style: tile(mut v,a)}) {mut v =>
+                    txt(mut v,"Create profile",15.0,INK,true); symbol(mut v,"arrow.right",15.0,INK)
+                }
+                v.on_click(act("submit"))
+                if s.note != "" { prose(mut v,"error",s.note,13.0,0xff8c99) }
+                btn(mut v,"import","Import a web profile",act("import"),CARD,INK)
+                v.row("host",ui.Box.row(7.0)) {mut v =>
+                    symbol(mut v,"server.rack",14.0,MUTED)
+                    txt(mut v,if s.addr == LOCAL { "Local server  •  This Mac" } else { s.addr.clone() },12.0,MUTED)
+                    v.space(); txt(mut v,"Change",12.0,SOFT,true)
+                }
+                v.on_click(act("host"))
+                }
+            }
+        }
+    }
+}
+fn draw(s: State,mut v: ui.View<Msg>) {
+    v.key(.Enter,ui.Mods {},act("submit"))
+    v.key(.Escape,ui.Mods {},act("close"))
+    if s.data.me == 0 { welcome(s,mut v) } else { workspace(s,mut v) }
+}

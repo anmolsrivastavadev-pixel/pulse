@@ -1,0 +1,84 @@
+namespace pulse
+
+fn adapt(mut capture: Capture,elapsed: u64) {
+    if elapsed > 145 {
+        capture.good = 0
+        capture.level = std.num.min(capture.level+1,2)
+    } else if elapsed < 70 {
+        capture.good += 1
+        if capture.good >= 24 && capture.level > 0 { capture.level -= 1; capture.good = 0 }
+    } else { capture.good = 0 }
+}
+
+// One dominant playback path. Estimate the delay on a subsample of each
+// capture block, then validate the gain on all samples before subtraction.
+struct Echo { reference: Vec<i64> = [] }
+fn pcm(raw: [u8],i: u64) -> i64 {
+    let n = raw[2*i].to_i64()+256*raw[2*i+1].to_i64()
+    if n >= 32768 { n-65536 } else { n }
+}
+fn remember_echo(mut echo: Echo,raw: [u8]) {
+    if raw.len() > 6*FRAME || raw.len()%FRAME != 0 { return }
+    for i in 0..(raw.len()/2) { echo.reference.push(pcm(raw,i)) }
+    let n = echo.reference.len()
+    if n > 6240 { echo.reference = echo.reference.slice(n-6240,n) }
+}
+fn cancel_echo(echo: Echo,raw: [u8]) -> Vec<u8> {
+    let result: Vec<u8> = []
+    for x in raw { result.push(x) }
+    let n = raw.len()/2
+    let ref = echo.reference
+    if n < 480 || n > ref.len() { return move result }
+    let best: u64 = 0
+    let score: f64 = 0.0
+    for pos in 0..(ref.len()-n+1) {
+        let cross: i64 = 0
+        let power: i64 = 1
+        for k: u64 in 0..48 {
+            let i = k*n/48
+            let x = ref[pos+i]
+            cross += x*pcm(raw,i)
+            power += x*x
+        }
+        let value = cross.to_f64()*cross.to_f64()/power.to_f64()
+        if value > score { score = value; best = pos }
+    }
+    let dot: i64 = 0
+    let out_power: i64 = 0
+    let in_power: i64 = 1
+    for i in 0..n {
+        let x = ref[best+i]
+        let y = pcm(raw,i)
+        dot += x*y; out_power += x*x; in_power += y*y
+    }
+    if out_power < 4096*n.to_i64() || dot > out_power || dot < -out_power || dot.to_f64()*dot.to_f64() < 0.60*out_power.to_f64()*in_power.to_f64() { return move result }
+    for i in 0..n {
+        let y = pcm(raw,i)-ref[best+i]*dot/out_power
+        let bounded = if y > 32767 { 32767 } else if y < -32768 { -32768 } else { y }
+        result[2*i] = (bounded & 255).to_u8()
+        result[2*i+1] = ((bounded & 65535)/256).to_u8()
+    }
+    move result
+}
+test "adaptive video degrades quickly and ramps up after stable samples" {
+    let v = Capture {}
+    adapt(mut v,300); adapt(mut v,300)
+    assert v.level == 2
+    for _i in 0..23 { adapt(mut v,25) }
+    assert v.level == 2
+    adapt(mut v,25)
+    assert v.level == 1
+}
+test "aligned and delayed speaker echoes cancel while unmatched input survives" {
+    let ref = Vec.filled<u8>(1920,0)
+    for i: u64 in 0..960 {
+        let sample = (i*i*37+127*i)%60000
+        ref[2*i] = (sample%256).to_u8(); ref[2*i+1] = (sample/256).to_u8()
+    }
+    let echo = Echo {}
+    let sample = ref.slice(88,1048)
+    assert cancel_echo(echo,sample)[9] == sample[9]
+    remember_echo(mut echo,ref)
+    let cleared = cancel_echo(echo,sample)
+    for x in cleared { assert x == 0 }
+}

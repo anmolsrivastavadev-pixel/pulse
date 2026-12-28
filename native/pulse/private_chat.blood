@@ -1,0 +1,109 @@
+namespace pulse
+
+const DM_VAULT: str = "chat.pulse.blood.dm.v1"
+fn wrap_dm(key: str,room: u64,author: u64,text: str) -> str needs {std.sys.Random} {
+    if text.len() > 1170 || text.is_empty() { return "" }
+    let secret = std.enc.hex_decode_vec(key) ?? return ""
+    let bytes = std.sys.Random.bytes(12) ?? return ""
+    if secret.len() != 32 || bytes.len() != 12 { return "" }
+    let nonce: [u8;12] = [0;12]
+    for i: u64 in 0..12 { nonce[i] = bytes[i] }
+    let payload = std.bytes.Bytes.new()
+    if (try std.crypto.chacha20_poly1305_seal(tls.array32(secret),nonce,"pulse/v1/dm/$room/$author",text,mut payload)) is .Err(_) { return "" }
+    "P1.${std.enc.hex_str(nonce)}${std.enc.hex_str(payload.view_of())}"
+}
+fn unwrap_dm(key: str,room: u64,author: u64,body: str) -> str {
+    let denied = "Cannot authenticate this message."
+    if !body.starts_with("P1.") || body.len() < 61 { return denied }
+    let secret = std.enc.hex_decode_vec(key) ?? return denied
+    let bytes = std.enc.hex_decode_vec(body[3..body.len()]) ?? return denied
+    if secret.len() != 32 || bytes.len() < 29 { return denied }
+    let nonce: [u8;12] = [0;12]
+    for i: u64 in 0..12 { nonce[i] = bytes[i] }
+    let plain = std.bytes.Bytes.new()
+    if (try std.crypto.chacha20_poly1305_open(tls.array32(secret),nonce,"pulse/v1/dm/$room/$author",bytes[12..bytes.len()],mut plain)) is .Err(_) { return denied }
+    plain.to_str() ?? denied
+}
+fn dm_tag(s: State,seal: str) -> str { digest("${s.addr}/${s.key}/$seal") }
+fn unlock_dm(mut s: State) needs {ui.desktop.CredentialHost} {
+    let room = room_at(s.data.world,s.data.room)
+    let key = lower(s.field.trim())
+    if key.len() != 64 || digest(key) != room.seal { s.note = "Check the shared key."; return }
+    let tag = dm_tag(s,room.seal)
+    if (try ui.desktop.CredentialHost.set(DM_VAULT,tag,key)) is .Err(_) { s.note = "Cannot save to Keychain."; return }
+    s.tried = tag.clone(); s.dm_key = key.clone()
+    clear_panel(mut s)
+    s.immediate = true
+}
+fn private_chat(mut s: State) needs {std.sys.Random,std.sys.Clock,std.sys.Net,ui.desktop.CredentialHost} {
+    let room = room_at(s.data.world,s.data.room)
+    if room.space != 0 || room.people.len() != 2 || room.seal != "" { return }
+    let peer = if room.people[0] == s.data.me { room.people[1] } else { room.people[0] }
+    let raw = std.sys.Random.bytes(32) ?? return
+    let key = std.enc.hex_str(raw)
+    let seal = digest(key)
+    let tag = dm_tag(s,seal)
+    if (try ui.desktop.CredentialHost.set(DM_VAULT,tag,key)) is .Err(_) { s.note = "Keychain access required."; return }
+    if !sync(mut s,Request {op: "private_dm",body: seal.clone(),target: peer}) { return }
+    s.page = "sealed"
+    if room_at(s.data.world,s.data.room).seal == seal {
+        s.code = key.clone(); s.dm_key = key.clone(); s.tried = tag.clone()
+    } else { let _ = try ui.desktop.CredentialHost.delete(DM_VAULT,tag) }
+}
+fn display_private(mut s: State) needs {ui.desktop.CredentialHost} {
+    if !s.fresh_snapshot { return }
+    s.fresh_snapshot = false
+    let room = room_at(s.data.world,s.data.room)
+    if room.seal == "" { s.dm_key = ""; s.tried = ""; return }
+    let tag = dm_tag(s,room.seal)
+    if s.tried != tag {
+        s.tried = tag.clone(); s.dm_key = ""
+        let bytes = ui.desktop.CredentialHost.get(DM_VAULT,tag) ?? []
+        let key = text_bytes(bytes)
+        if digest(key) == room.seal { s.dm_key = key.clone() }
+    }
+    for i in 0..s.data.world.posts.len() {
+        let p = s.data.world.posts[i]
+        if p.body.starts_with("P1.") {
+            s.data.world.posts[i].body = if s.dm_key == "" { "Locked · use the lock button to enter your shared key." } else { unwrap_dm(s.dm_key,p.room,p.author,p.body) }
+        }
+    }
+}
+test "DM ciphertext binds the channel and sender and hides the text" {
+    provide {std.sys.Host} {
+        let key = digest("test only")
+        let wire = wrap_dm(key,7,1,"my private text")
+        assert !wire.contains("my private text")
+        assert unwrap_dm(key,7,1,wire) == "my private text"
+        assert unwrap_dm(key,8,1,wire) != "my private text"
+        assert unwrap_dm(key,7,2,wire) != "my private text"
+        assert wrap_dm(key,7,1,"my private text") != wire
+    }
+}
+
+test "private DMs isolate ciphertext and refuse ordinary posts, files and calls" {
+    provide {std.sys.Host} {
+        let d = fresh()
+        let key = digest("fixture")
+        let a = digest("A")
+        let b = digest("B")
+        let c = digest("C")
+        assert register(mut d,Request {key: a.clone(),body: "Alice"},500) == ""
+        assert register(mut d,Request {key: b.clone(),body: "Bob"},500) == ""
+        assert register(mut d,Request {key: c.clone(),body: "Carol"},500) == ""
+        let private_room = respond(mut d,Request {op: "private_dm",target: 2,key: a.clone(),body: digest(key)},500).room
+        let normal = respond(mut d,Request {op: "dm",target: 2,key: a.clone()},500).room
+        assert private_room > 4 && private_room != normal
+        let wire = wrap_dm(key,private_room,1,"Sensitive text")
+        assert respond(mut d,Request {key: a.clone(),op: "send",room: private_room,body: "Plain"},501).error != ""
+        assert respond(mut d,Request {key: a.clone(),op: "send",room: private_room,body: wire.clone(),file: "aa"},501).error != ""
+        assert respond(mut d,Request {key: a.clone(),op: "send",room: private_room,body: wire.clone()},501).error == ""
+        let peer = respond(mut d,Request {key: b.clone(),room: private_room},502)
+        assert peer.world.posts.len() == 1
+        assert unwrap_dm(key,private_room,1,peer.world.posts[0].body) == "Sensitive text"
+        assert !std.json.encode(d).contains("Sensitive text")
+        assert !std.json.encode(d).contains(key)
+        assert !can_call(d,private_room,1)
+        assert respond(mut d,Request {key: c.clone(),room: private_room},502).room != private_room
+    }
+}

@@ -1,0 +1,110 @@
+namespace pulse
+
+@derive(std.Json,Copy)
+pub struct Suspension { user: u64, until: u64 }
+@derive(std.Json)
+pub struct Flag { id: u64, room: u64, reporter: u64, author: u64, excerpt: str }
+@derive(std.Json)
+pub struct Hook { room: u64, hash: str }
+
+fn timed_out(g: Space,id: u64,now: u64) -> bool {
+    for x in g.silenced { if x.user == id && x.until > now { return true } }
+    false
+}
+fn policy_check(d: Store,q: Request,g: Space,r: Room,id: u64,now: u64) -> str {
+    if r.space == 0 || admin(g,id) { return "" }
+    if q.op == "send" || q.op == "react" || q.op == "edit" || q.op == "thread" {
+        if timed_out(g,id,now) { return "You are temporarily muted on this server." }
+    }
+    if q.op == "send" || q.op == "edit" || q.op == "thread" {
+        if g.filter != "" && lower(q.body).contains(g.filter) { return "A server filter blocked this message." }
+    }
+    if q.op == "send" && r.slow {
+        let i = d.world.posts.len()
+        while i > 0 {
+            i -= 1
+            let p = d.world.posts[i]
+            if p.time+10 <= now { break }
+            if p.author == id && p.room == r.id { return "Slow mode is on. Wait ten seconds between messages." }
+        }
+    }
+    ""
+}
+
+fn govern(mut d: Store,q: Request,g: Space,r: Room,id: u64,now: u64) -> str {
+    if g.id == 0 || !allowed(d.world,r,id) { return "Server access required." }
+    let mod = admin(g,id)
+    let peer = q.target
+    let value = q.body.trim()
+    if !mod && q.op != "report" { return "Moderator access required." }
+    if q.op == "category" || q.op == "slow" {
+        if value != "" && !valid(value,24) { return "Choose a category of up to 24 bytes." }
+        for i in 0..d.world.rooms.len() {
+            if d.world.rooms[i].id != r.id { continue }
+            if q.op == "slow" { d.world.rooms[i].slow = !r.slow }
+            else { d.world.rooms[i].category = value.clone() }
+            return ""
+        }
+    }
+    if q.op == "hook" || q.op == "unhook" {
+        if q.op == "hook" && (value.len() != 64 || !std.enc.is_lower_hex(value)) { return "Invalid webhook key." }
+        d.hooks.retain { x => x.room != r.id }
+        if q.op == "hook" { d.hooks.push(Hook {room: r.id,hash: digest(value)}) }
+        return ""
+    }
+    for i in 0..d.world.spaces.len() {
+        if d.world.spaces[i].id != g.id { continue }
+        if q.op == "filter" {
+            if value != "" && !valid(value,64) { return "Enter a phrase of up to 64 bytes." }
+            d.world.spaces[i].filter = lower(value)
+            return ""
+        }
+        if q.op == "timeout" || q.op == "resume" {
+            if !g.members.contains(peer) || admin(g,peer) { return "Select a regular member." }
+            d.world.spaces[i].silenced.retain { x => x.user != peer && x.until > now }
+            if q.op == "timeout" { d.world.spaces[i].silenced.push(Suspension {user: peer,until: now+600}) }
+            return ""
+        }
+        if q.op == "resolve" {
+            d.world.spaces[i].reports.retain { x => x.id != peer }
+            return ""
+        }
+        if q.op == "report" {
+            for x in g.reports { if x.id == peer { return "Already reported." } }
+            if g.reports.len() >= 100 { return "The report queue is full." }
+            for p in d.world.posts {
+                if p.id == peer && p.room == r.id && p.author != id {
+                    d.world.spaces[i].reports.push(Flag {id: peer,room: r.id,author: p.author,reporter: id,excerpt: cut(p.body,150)})
+                    return ""
+                }
+            }
+            return "This message cannot be reported."
+        }
+        if q.op == "rotate" && g.id > 1 && id == g.owner {
+            let next = digest("${q.key}/${g.invite}/$now")
+            d.world.spaces[i].invite = next[0..16].clone()
+            return ""
+        }
+    }
+    "Operation unavailable."
+}
+
+// An inbound integration has one capability, appending text to its own channel.
+fn webhook(mut h: Runtime,headers: str,body: str) -> str needs {std.sys.Clock,std.sys.Fs} {
+    let auth = header(headers,"authorization")
+    if auth.len() != 71 || !auth.starts_with("Bearer ") { return page("403 Forbidden","Invalid key") }
+    let token = auth[7..71].clone()
+    let key = digest(token)
+    let room: u64 = 0
+    for x in h.store.hooks { if std.crypto.ct_eq(key,x.hash) { room = x.room; break } }
+    if room == 0 { return page("403 Forbidden","Invalid key") }
+    let now = seconds()
+    if limited(mut h,Request {op: "webhook",key: key.clone()},now) { return page("429 Too Many Requests","Back off") }
+    let msg = body.trim()
+    if msg == "" || msg.len() > 2200 { return page("400 Bad Request","Invalid message length") }
+    let d = h.store.clone()
+    add_post(mut d,room,0,"Integration · $msg",now,0,"")
+    if !commit_state(mut h.db,mut d,h.store,0,false) { return page("503 Service Unavailable","Storage failed") }
+    h.store = move d
+    page("201 Created","Delivered")
+}

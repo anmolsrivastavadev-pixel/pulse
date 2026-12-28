@@ -1,0 +1,63 @@
+namespace pulse
+
+fn linked_user(d: Store,key: str,now: u64) -> u64 {
+    let hash = digest(key)
+    for item in d.devices {
+        if !item.pairing && item.expires > now && item.hash == hash { return item.user }
+    }
+    0
+}
+
+fn sessions(mut d: Store,q: Request,id: u64,now: u64,secondary: bool) -> str {
+    let hash = digest(q.key)
+    d.devices.retain { x => x.expires > now }
+    if q.op == "end_session" {
+        d.devices.retain { x => x.hash != hash }
+        return ""
+    }
+    if secondary { return "Only the primary profile can manage devices." }
+    if q.op == "unlink" { d.devices.retain { x => x.user != id }; return "" }
+    if q.body.len() != 24 || !std.enc.is_lower_hex(q.body) { return "Invalid link code." }
+    d.devices.retain { x => x.user != id || !x.pairing }
+    d.devices.push(Device {user: id,hash: digest(q.body),expires: now+300,pairing: true})
+    ""
+}
+fn redeem(mut d: Store,code: str,key: str,now: u64,otp: str = "") -> u64 {
+    if code.len() != 24 { return 0 }
+    let hash = digest(code)
+    for i in 0..d.devices.len() {
+        if d.devices[i].pairing && d.devices[i].expires > now && d.devices[i].hash == hash {
+            let id = d.devices[i].user
+            if !check_factor(mut d,id,otp,now) { return 0 }
+            d.devices[i] = Device {user: id,hash: digest(key),expires: now+86400,pairing: false}
+            return id
+        }
+    }
+    0
+}
+fn has_block(d: Store,user: u64,peer: u64) -> bool {
+    for b in d.blocks { if b.user == user && b.peer == peer { return true } }
+    false
+}
+fn unavailable(d: Store,user: u64,peer: u64) -> bool { has_block(d,user,peer) || has_block(d,peer,user) }
+fn can_call(d: Store,room: u64,id: u64) -> bool {
+    let r = room_at(d.world,room)
+    if r.people.len() == 1 || r.seal != "" || !allowed(d.world,r,id) { return false }
+    for who in r.people { if unavailable(d,id,who) { return false } }
+    true
+}
+fn record_action(mut d: Store,q: Request,id: u64,now: u64) {
+    if !(q.op == "timeout" || q.op == "resume" || q.op == "category" || q.op == "slow" || q.op == "filter" || q.op == "rotate" || q.op == "resolve" || q.op == "hook" || q.op == "unhook" || q.op == "ban" || q.op == "kick" || q.op == "role" || q.op == "delete" || q.op == "lock" || q.op == "unban" || q.op == "channel" || q.op == "pin") { return }
+    let r = room_at(d.world,q.room)
+    if r.space == 0 { return }
+    let actor = member(d.world,id).name.clone()
+    let subject = if q.op == "timeout" || q.op == "resume" || q.op == "ban" || q.op == "kick" || q.op == "role" || q.op == "unban" { member(d.world,q.target).name.clone() } else { "#${r.title}" }
+    for i in 0..d.world.spaces.len() {
+        if d.world.spaces[i].id == r.space {
+            let events = d.world.spaces[i].audit.clone()
+            if events.len() >= 80 { events = events.slice(1,events.len()) }
+            events.push("${timestamp(now)}   $actor · ${q.op} · $subject")
+            d.world.spaces[i].audit = move events
+        }
+    }
+}

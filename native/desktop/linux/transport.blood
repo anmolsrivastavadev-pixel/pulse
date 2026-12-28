@@ -1,0 +1,54 @@
+namespace pulse
+
+const LOCAL: str = "127.0.0.1:48732"
+
+fn seconds() -> u64 needs { std.sys.Clock } { (std.sys.Clock.wall().ns / 1000000000).to_u64() }
+fn pause(ms: i64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.millis(ms)) }
+fn save(path: str, data: str) -> bool needs {std.sys.Fs} {
+    let f = std.sys.AtomicFile.create(path,384) ?? return false
+    if (try f.write_all(data)) is .Err(_) { std.sys.AtomicFile.abort(move f); return false }
+    (try std.sys.AtomicFile.commit(move f)) is .Ok(_)
+}
+
+// One bounded newline-delimited JSON request per TCP connection.
+fn read_line(fd: std.os.Fd, cap: u64) -> str needs {std.sys.Net,std.sys.Clock} {
+    let data = std.bytes.Bytes.new()
+    let start = std.sys.Clock.now()
+    while data.len() < cap && std.sys.Clock.now() - start < 1500000000 {
+        match try std.sys.Net.recv_upto(fd,mut data,65536) {
+            .Ok(n) => {
+                if n == 0 { return "" }
+                if complete(data) { return data.to_str() ?? "" }
+            }
+            .Err(e) => { if !(e.kind is .WouldBlock) { return "" }; pause(1) }
+        }
+    }
+    ""
+}
+fn write_line(fd: std.os.Fd, line: str) -> bool needs {std.sys.Net,std.sys.Clock} {
+    let data = std.bytes.Bytes.new()
+    data.push_str(line)
+    
+    let pos: u64 = 0
+    let start = std.sys.Clock.now()
+    while pos < data.len() && std.sys.Clock.now() - start < 1200000000 {
+        match try std.sys.Net.send_from(fd,data,pos) {
+            .Ok(n) => { if n == 0 { return false }; pos += n }
+            .Err(e) => { if !(e.kind is .WouldBlock) { return false }; pause(1) }
+        }
+    }
+    pos == data.len()
+}
+
+fn exchange(addr: str, q: Request,ca: str = "") -> Response needs {std.sys.Net,std.sys.Clock,std.sys.Random} {
+    let (name,ip) = split_endpoint(addr)
+    if ip.is_empty() { return Response {error: "Remote connections require TLS."} }
+    let a = std.sys.SocketAddr.parse(ip) ?? return Response {error: "Use an IP address and port."}
+    if name != "" { return tls_request(name,a,ca,q) }
+    let fd = std.sys.Net.connect(a,.Some(std.os.Timespec {sec: 1,nsec: 0})) ?? return Response {error: "Server offline. Check your connection."}
+    defer { let _ = try std.sys.Net.close(move fd) }
+    if (try std.sys.Net.set_nonblocking(fd,true)) is .Err(_) { return Response {error: "Could not configure connection."} }
+    if !write_line(fd,"${std.json.encode(q)}\n") { return Response {error: "Could not send request."} }
+    let data = read_line(fd,12000000)
+    std.json.decode<Response>(data) ?? Response {error: "Incomplete response. Check the server."}
+}
