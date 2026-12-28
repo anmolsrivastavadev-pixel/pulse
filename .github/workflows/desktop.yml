@@ -5,16 +5,16 @@ on:
     paths: ['.github/workflows/desktop.yml']
 permissions: {}
 env:
-  BASE: https://github.com/anmolsrivastavadev-pixel/pulse/releases/download/v0.16.0/Pulse-Blood-0.16
+  BASE: https://github.com/anmolsrivastavadev-pixel/pulse/releases/download/v0.17.0/Pulse-Blood-0.17
 jobs:
   ubuntu:
     runs-on: ubuntu-24.04
-    timeout-minutes: 6
+    timeout-minutes: 10
     steps:
       - name: Verify Linux archive
         run: |
           curl --retry 3 -fsSL "$BASE-Linux-x64.zip" -o linux.zip
-          echo 'b54a0659498fe6e6070eab29e4738b0c0eef1ed4c2a2b5b328a628e716367b4a  linux.zip' | sha256sum --check
+          echo '9e233d4c62eb294c871e01be530bdf1787cc7943176013ff1dc62143c21cde65  linux.zip' | sha256sum --check
           unzip -q linux.zip
       - name: Start Linux host and check GTK window
         run: |
@@ -35,14 +35,21 @@ jobs:
             kill -0 "$pid"
             kill "$pid"
           '
+      - name: Verify silent audio and video on Linux
+        run: |
+          sudo apt-get install -y -qq --no-install-recommends gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad
+          cd Pulse-Linux
+          timeout 30 ./pulse-chat --check-media | tee media.txt
+          grep -q 'PCM OK' media.txt
+          grep -q 'JPEG OK' media.txt
   windows:
     runs-on: windows-2025
-    timeout-minutes: 6
+    timeout-minutes: 10
     steps:
       - name: Verify Windows archive
         run: |
           Invoke-WebRequest -Uri "$env:BASE-Windows-x64.zip" -OutFile windows.zip
-          if ((Get-FileHash windows.zip).Hash -ne 'ec94dc7eeaa73f38166d466f514b3d79bcd2e6099ed4dbe7a153f9ee3a05b5f6') { throw 'Archive checksum mismatch' }
+          if ((Get-FileHash windows.zip).Hash -ne '2cbf9c6ab39d9c33812d4baa6d340c5c8c202702324e39e397b97d518346ae49') { throw 'Archive checksum mismatch' }
           Expand-Archive windows.zip -DestinationPath .
       - name: Start Windows host and check native call buttons
         shell: powershell
@@ -68,10 +75,22 @@ jobs:
               $window.Current.Name
               foreach ($element in $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) { $element.Current.Name }
             }
-            foreach ($label in 'Pulse','Connect','Group call','Mic on','Video on') {
+            foreach ($label in 'Pulse','Connect','Group call','Mic on','Video on','Enable alerts') {
               if ($labels -notcontains $label) { throw "Missing control $label" }
               Write-Output "Found $label"
             }
           } finally {
             Stop-Process -Id $client.Id,$server.Id -ErrorAction SilentlyContinue
           }
+      - name: Verify silent audio and video on Windows
+        run: |
+          $url = 'https://gstreamer.freedesktop.org/data/pkg/windows/1.28.10/msvc/gstreamer-1.0-msvc-x86_64-1.28.10.exe'
+          curl.exe -fsSL --retry 3 -o gst.exe $url
+          if ((Get-FileHash gst.exe).Hash -ne '7c43ad886d746267f818e84aeaddafca1f7d41099a35ef0762b7bef181d3df11') { throw 'GStreamer checksum mismatch' }
+          $setup = Start-Process .\gst.exe -ArgumentList '/ALLUSERS /VERYSILENT /NORESTART /TYPE=runtime /SUPPRESSMSGBOXES' -PassThru -Wait
+          if ($setup.ExitCode -ne 0) { throw "Installer exited $($setup.ExitCode)" }
+          $bin = 'C:\Program Files\gstreamer\1.0\msvc_x86_64\bin'
+          Get-ChildItem $bin -Filter 'gst*0.dll' | Where-Object { $_.Name -match 'gstapp|gstreamer' }
+          $proc = Start-Process .\Pulse-Windows\PulseChat.exe -ArgumentList '--check-media' -NoNewWindow -PassThru
+          if (-not $proc.WaitForExit(40000)) { $proc.Kill(); throw 'Media check timed out' }
+          if ($proc.ExitCode -ne 0) { throw "Media check exited $($proc.ExitCode)" }
