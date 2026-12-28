@@ -1,0 +1,23 @@
+namespace pulse
+
+@c_fn("pulse_peer_rx")
+priv fn on_packet(_agent: u64,data: u64,size: u64,context: u64) {
+    provide {AQ} {
+        if size >= 29 && size <= 1200 { let _ = AQ.write(context.to_i32(),data,size,packet_flags()) }
+    }
+}
+fn packet_flags() -> i32 { if std.os.target() is .Linux { 64 } else { 128 } }
+fn open_pipe(mut pair: PipePair) -> bool needs {Ice,AQ} {
+    if AQ.pair(1,2,0,mut pair) != 0 { return false }
+    let size = SocketSize {}
+    if std.os.target() is .Linux { return Ice.configure(pair.app,1,8,mut size,4) == 0 }
+    Ice.configure(pair.app,65535,4098,mut size,4) == 0
+}
+fn end_pipe(pair: PipePair) needs {AQ} {
+    if pair.driver >= 0 { let _ = AQ.close(pair.driver) }
+    if pair.app >= 0 { let _ = AQ.close(pair.app) }
+}
+fn next_packet(pair: PipePair,mut buf: [u8]) -> i64 needs {AQ,std.Unsafe} {
+    AQ.pull(pair.app,mut buf,packet_flags())
+}
+fn pipe_context(p: PipePair) -> u64 { p.driver.to_u64() }

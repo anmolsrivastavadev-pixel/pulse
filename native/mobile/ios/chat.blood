@@ -9,7 +9,7 @@ fn attach(stack: u64,cls: std.ffi.CStr,tag: u64) -> u64 needs {Kit} {
     v
 }
 fn string(text: str) -> u64 needs {Kit} {
-    provide {std.mem.Arena} { ns(std.ffi.CStr.from_str(text) ?? c"") }
+    provide {std.mem.Arena} { apple_string(std.ffi.CStr.from_str(text) ?? c"") }
 }
 fn label(view: u64,text: str) needs {Kit} { let _ = Kit.one(view,Kit.sel(c"setText:"),string(text)) }
 fn read_field(v: u64) -> str needs {Kit,std.Unsafe} {
@@ -75,6 +75,19 @@ fn controls(obj: u64,root: u64) needs {Kit} {
     action_button(obj,bar,3,"Next")
     action_button(obj,bar,5,"Sync")
     action_button(obj,bar,6,"Web call")
+    let buttons = attach(stack,c"UIStackView",21)
+    let _ = Kit.one(buttons,Kit.sel(c"setDistribution:"),1)
+    action_button(obj,buttons,7,"Group call")
+    action_button(obj,buttons,8,"Mic on")
+    action_button(obj,buttons,30,"Camera")
+    action_button(obj,buttons,31,"ntfy")
+    let info = attach(stack,c"UILabel",22)
+    let _ = Kit.one(info,Kit.sel(c"setFont:"),Kit.scalar(Kit.cls(c"UIFont"),Kit.sel(c"systemFontOfSize:"),13.0))
+    let _ = Kit.one(info,Kit.sel(c"setNumberOfLines:"),2)
+    let image_view = attach(stack,c"UIImageView",23)
+    let _ = Kit.one(image_view,Kit.sel(c"setContentMode:"),1)
+    let h = Kit.scalar(Kit.send(image_view,Kit.sel(c"heightAnchor")),Kit.sel(c"constraintEqualToConstant:"),155.0)
+    let _ = Kit.one(h,Kit.sel(c"setActive:"),1)
     let log = attach(stack,c"UITextView",13)
     let _ = Kit.one(log,Kit.sel(c"setEditable:"),0)
     let _ = Kit.one(log,Kit.sel(c"setFont:"),Kit.scalar(Kit.cls(c"UIFont"),Kit.sel(c"systemFontOfSize:"),17.0))
@@ -90,7 +103,9 @@ fn front(obj: u64) -> i32 needs {Kit} {
 pub fn tapped(obj: u64,_cmd: u64,control: u64) {
     provide {Kit,Bridge,std.Unsafe} {
         let win = Kit.property(obj,obj)
-        let action = Kit.send(control,Kit.sel(c"tag"))
+        let tag = Kit.send(control,Kit.sel(c"tag"))
+        let action = if tag == 30 { 10 } else if tag == 31 { 14 } else { tag }
+        if action == 8 { audio_session(true) }
         let x = Input {action,invite:read_field(widget(win,12)),body:read_field(widget(win,if action == 1 { 15 } else { 14 }))}
         if Bridge.put(front(obj),std.json.encode(x),flags()) <= 0 { label(widget(win,11),"Could not queue action.") }
         if action == 1 { let _ = Kit.one(win,Kit.sel(c"endEditing:"),1) }
@@ -99,6 +114,8 @@ pub fn tapped(obj: u64,_cmd: u64,control: u64) {
 @c_fn("pulse_timer")
 pub fn refresh_phone(obj: u64,_cmd: u64,_timer: u64) {
     provide {Kit,Bridge,std.Unsafe} {
+        let app = Kit.send(Kit.cls(c"UIApplication"),Kit.sel(c"sharedApplication"))
+        if Kit.send(app,Kit.sel(c"applicationState")) == 0 { let _ = Bridge.put(front(obj),std.json.encode(Input {action:11}),flags()) }
         let raw = pull(front(obj),64000)
         if raw == "" { return }
         let d = std.json.decode<Display>(raw) ?? return
@@ -111,6 +128,7 @@ pub fn refresh_phone(obj: u64,_cmd: u64,_timer: u64) {
         }
         label(widget(win,10),d.title)
         label(widget(win,11),d.note)
+        paint_call(win,d)
         let log = widget(win,13)
         label(log,d.log)
         let end = Kit.send(Kit.send(log,Kit.sel(c"text")),Kit.sel(c"length"))
@@ -120,8 +138,8 @@ pub fn refresh_phone(obj: u64,_cmd: u64,_timer: u64) {
             if read_field(entry) == d.sent || !d.joined { label(entry,"") }
             label(widget(win,12),""); label(widget(win,15),"")
         }
-        let _ = Kit.one(entry,Kit.sel(c"setPlaceholder:"),if d.joined { ns(c"Message") } else { ns(c"Display name") })
-        let _ = Kit.two(widget(win,1),Kit.sel(c"setTitle:forState:"),if d.joined { ns(c"Leave") } else { ns(c"Join") },0)
+        let _ = Kit.one(entry,Kit.sel(c"setPlaceholder:"),if d.joined { apple_string(c"Message") } else { apple_string(c"Display name") })
+        let _ = Kit.two(widget(win,1),Kit.sel(c"setTitle:forState:"),if d.joined { apple_string(c"Leave") } else { apple_string(c"Join") },0)
         let _ = Kit.one(widget(win,12),Kit.sel(c"setHidden:"),if d.joined { 1 } else { 0 })
         let _ = Kit.one(widget(win,15),Kit.sel(c"setHidden:"),if d.joined { 1 } else { 0 })
         for tag in [2u64,3,4,5,6,14] { let _ = Kit.one(widget(win,tag),Kit.sel(c"setHidden:"),if d.joined { 0 } else { 1 }) }

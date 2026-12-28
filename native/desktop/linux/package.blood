@@ -1,13 +1,14 @@
 Package {
     name: "pulse"
-    version: "0.15.0"
+    version: "0.16.0"
     entry: "pulse.main"
     toolchain: "0.0.25"
     ffi: Ffi {
-        symbols: ["gtk_*","g_object_ref","g_object_unref"]
-        linux: Link { libs: ["gtk-3","gobject-2.0"] }
+        symbols: ["@indirect","juice_*","pulse_peer_rx","setsockopt","dlopen","dlsym","socketpair","close","send","recv","gtk_*","g_object_ref","g_object_unref"]
+        linux: Link { libs: ["juice","dl","pthread","gtk-3","gobject-2.0"] }
     }
     deps: [
+        Dep { name: "image", source: .Blood }
         Dep { name: "tls", source: .Blood, caps: [.Fs] }
         Dep { name: "tls.io", source: .Blood, caps: [.Fs, .Net] }
     ]

@@ -18,7 +18,19 @@ fn remote_step(mut c: Client,mut job: Job,event: u64,secret: str,input: str) -> 
         c.remote.channel = c.remote.club.board.channels[c.pos].clone()
         remote_feed(mut c)
     }
-    if event == 4 {
+    if event == 4 && input.trim() == "/ntfy" {
+        let topic = push_topic(c.remote)
+        remote_feed(mut c)
+        if topic == "" { c.note = "The community owner can enable ntfy on Mac." }
+        else {
+            c.log = "${c.log}\n\nPrivate ntfy topic (only visible here)\n$topic"
+            c.note = "Subscribe in ntfy. Keep your topic private."
+        }
+        return true
+    }
+    if event == 4 && input.trim() == "/sync" {
+        c.remote.due = 0; c.remote.idle_reads = 0; clear = true
+    } else if event == 4 {
         clear = remote_send(mut c.remote,input.trim())
         if !clear { c.note = "Check sync status, permissions and the 3000 byte limit."; return false }
     }
@@ -61,4 +73,19 @@ fn remote_step(mut c: Client,mut job: Job,event: u64,secret: str,input: str) -> 
     }
     c.note = "${c.remote.name}    ·    ${c.remote.status}    ·    ${c.remote.pending.len()} pending"
     clear
+}
+
+test "ntfy command stays local even if the topic is unavailable" {
+    provide {std.sys.Host,std.sys.Threads.Live} {
+        let c = Client {addr:"",ca:""}
+        let job: Job = .Idle
+        defer finish_job(move job)
+        assert remote_step(mut c,mut job,4,"","/ntfy")
+        assert c.note.contains("owner") && c.remote.pending.is_empty() && job is .Idle
+        c.remote.club.owner = "owner"
+        c.remote.club.board.push_enabled = true
+        c.remote.secret = std.enc.hex_32(std.crypto.sha256("testing"))
+        assert remote_step(mut c,mut job,4,"","/ntfy")
+        assert c.log.contains("pulse-") && c.remote.pending.is_empty() && job is .Idle
+    }
 }

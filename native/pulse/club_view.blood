@@ -31,7 +31,19 @@ fn club_side(s: State,mut v: ui.View<Msg>) {
                 if c.owner == c.me { btn(mut v,"name","Rename",act("rename")) }
             }
         }
+        if c.owner == c.me || c.board.push_enabled {
+            v.row("push",ui.Box.row(6.0)) {mut v =>
+                if c.owner == c.me { btn(mut v,"enable",if c.board.push_enabled { "Disable push" } else { "Enable ntfy push" },act("toggle_push")) }
+                if c.board.push_enabled { btn(mut v,"topic","Copy topic",act("copy_topic")) }
+            }
+            prose(mut v,"ntfy","ntfy.sh receives a topic and activity times for this community. No message text.",12.0,MUTED)
+        }
         line(mut v,"end")
+        if s.call.status == "" && s.call.incoming == "" && c.ready && !c.board.muted.contains(c.me) && !c.board.locked.contains(o.channel) {
+            txt(mut v,"GROUP CALL",11.0,MUTED,true)
+            btn(mut v,"group",if s.call.invite == "" { "Start group call" } else { "Join group call" },act("group_call"),a)
+            prose(mut v,"disclose","Open to this channel for 3 min. Participants see each other’s IP addresses.",12.0,MUTED)
+        }
         txt(mut v,"VOICE & VIDEO   ·   PULSE WEB",11.0,MUTED,true)
         v.row("calls",ui.Box.row(6.0)) {mut v =>
             btn(mut v,"call","Open call",act("web_call"))
@@ -139,6 +151,9 @@ fn club_view(s: State,mut v: ui.View<Msg>) {
                         btn(mut v,"end","Hang up",act("hangup"),a)
                     }
                 }
+            }
+            if s.call.group && s.call.members != "" {
+                prose(mut v,"participants",s.call.members,13.0,SOFT)
             }
             line(mut v,"line")
             let matches: Vec<u64> = []

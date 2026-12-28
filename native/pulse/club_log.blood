@@ -98,6 +98,26 @@ fn club_page(mut o: Online,raw: str) -> bool {
     o.status = if n < ordered.len() { "Skipped unverifiable activity" } else { "Community synced" }
     true
 }
+fn push_topic(o: Online) -> str {
+    if o.club.owner == "" || !o.club.board.push_enabled || !hex_token(o.secret,64) { return "" }
+    let hash = digest("pulse-notify-v1/${access_token(o.secret)}")
+    "pulse-${hash[0..32]}"
+}
+fn pending_batch(o: Online) -> str {
+    if o.pending.is_empty() { return "" }
+    let row = o.pending[0]
+    let batch = Batch {op:"append",rows:[row.clone()]}
+    // Keep the legacy browser endpoint's original schema.
+    if o.club.owner == "" { return std.json.encode(LegacyBatch {op:"append",rows:[row.clone()]}) }
+    if o.club.board.push_enabled {
+        if open_event(o.secret,o.club.owner,row) is .Some(e) {
+            batch.wake = e.author == o.club.me && (e.op == "post" || e.op == "meet")
+        }
+    }
+    std.json.encode(batch)
+}
+@derive(std.Json)
+struct LegacyBatch { op: str, rows: Vec<Envelope> }
 fn call_invite(o: Online) -> str {
     if o.club.owner == "" { return "$INVITE_PREFIX${o.secret}" }
     let channel = history_key(o.secret,"club-call-v1/${o.club.owner}/${o.channel}")

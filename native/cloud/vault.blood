@@ -7,7 +7,7 @@ struct Segment { rows: Vec<Row> = [], first: u64 = 1 }
 @derive(std.Json)
 struct Page { rows: Vec<Row> = [], next: Option<str> = .None }
 @derive(std.Json)
-struct Request { op: str, rows: Vec<Row> = [], before: str = "0" }
+struct Request { op: str, wake: bool = false, rows: Vec<Row> = [], before: str = "0" }
 @derive(std.Json)
 struct Parcel { access: str, permit: str, data: str }
 struct Entry { part: Segment = Segment {}, tag: str = "" }
@@ -94,7 +94,12 @@ fn channel(v: Vault,box: Parcel) -> Reply needs {http.Client} {
     }
     if !append_one(mut entry.part,q.rows[0]) { return reply(409,"retry") }
     let status = put_part(v,head,entry.part,entry.tag)
-    if status >= 200 && status < 300 { return reply(200,done) }
+    if status >= 200 && status < 300 {
+        // A duplicate or conflicting write returns earlier. A failed notification
+        // cannot change the successful storage receipt or cause a retry.
+        if q.wake { let _ = notify_topic(box.access) }
+        return reply(200,done)
+    }
     if status == 409 || status == 412 { return reply(409,"refresh and retry") }
     reply(503,"save unavailable ($status)")
 }

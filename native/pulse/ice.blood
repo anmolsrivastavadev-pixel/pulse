@@ -1,6 +1,6 @@
 namespace pulse
 
-// libjuice v1.7.6, include/juice/juice.h. Darwin arm64 ABI.
+// libjuice v1.7.6, include/juice/juice.h. 64-bit ABI.
 @repr(C)
 struct IceOptions {
     mode: i32 = 0, host: u64 = 0, port: u16 = 0
@@ -25,24 +25,15 @@ priv extern service Ice {
     fn level(value: i32) = "juice_set_log_level"
     @c_symbol("pulse_peer_rx") fn callback() -> std.ffi.CFn<fn(u64,u64,u64,u64)>
 }
-@c_fn("pulse_peer_rx")
-priv fn on_packet(_agent: u64,data: u64,size: u64,context: u64) {
-    provide {AQ} {
-        if size >= 29 && size <= 1200 { let _ = AQ.write(context.to_i32(),data,size,128) }
-    }
-}
 fn close_link(mut link: IceLink) needs {Ice,AQ} {
     if link.handle != 0 { Ice.destroy(link.handle) }
-    if link.pair.driver >= 0 { let _ = AQ.close(link.pair.driver) }
-    if link.pair.app >= 0 { let _ = AQ.close(link.pair.app) }
+    end_pipe(link.pair)
     link = IceLink {}
 }
 fn start_link(mut link: IceLink,internet: bool) -> bool needs {Ice,AQ} {
     if link.handle != 0 { return false }
-    if AQ.pair(1,2,0,mut link.pair) != 0 { return false }
-    let size = SocketSize {}
-    if Ice.configure(link.pair.app,65535,4098,mut size,4) != 0 { close_link(mut link); return false }
-    let options = IceOptions {received:Ice.callback().raw(),context:link.pair.driver.to_u64()}
+    if !open_pipe(mut link.pair) { close_link(mut link); return false }
+    let options = IceOptions {received:Ice.callback().raw(),context:pipe_context(link.pair)}
     if internet { options.host = c"stun.l.google.com".as_ptr(); options.port = 19302 }
     Ice.level(4)
     link.handle = Ice.create(mut options)
@@ -67,82 +58,4 @@ fn connected(link: IceLink) -> bool needs {Ice} {
     if link.handle == 0 { return false }
     let state = Ice.state(link.handle)
     state == 3 || state == 4
-}
-
-test "native peer transport negotiates and delivers a datagram without a relay" {
-    provide {std.sys.Host,Ice,AQ} {
-        if (std.sys.Env.var("PULSE_ICE_TEST") ?? "") != "1" { return }
-        let a = IceLink {}
-        let b = IceLink {}
-        defer close_link(mut a)
-        defer close_link(mut b)
-        assert start_link(mut a,false)
-        assert start_link(mut b,false)
-        pause(150)
-        assert apply_sdp(b,local_sdp(a))
-        assert apply_sdp(a,local_sdp(b))
-        for _i in 0..100u64 { if connected(a) && connected(b) { break }; pause(30) }
-        assert connected(a) && connected(b)
-        let raw = Vec.filled<u8>(960,37)
-        assert Ice.send(a.handle,raw) == 0
-        let data = Vec.filled<u8>(1200,0)
-        let got = false
-        for _i in 0..50u64 {
-            if AQ.pull(b.pair.app,mut data.items.slice_mut(0,1200),128) == 960 { got = true; break }
-            pause(10)
-        }
-        assert got && data[959] == 37
-    }
-}
-
-test "native peer signed call negotiation, private routes and encrypted audio over ICE" {
-    provide {std.sys.Host,Ice,AQ,AV} {
-        if (std.sys.Env.var("PULSE_ICE_TEST") ?? "") != "1" { return }
-        let a = Direct {seed:Vec.filled<u8>(32,7),caller:true,offer:"0123456789abcdef0123456789abcdef"}
-        let b = Direct {seed:Vec.filled<u8>(32,9),offer:a.offer.clone()}
-        defer release_direct(mut a)
-        defer release_direct(mut b)
-        let seed = digest("caller")
-        let other = digest("recipient")
-        let secret = digest("base")
-        let me = device_id(seed)
-        a.peer = device_id(other); b.peer = me.clone()
-        assert start_link(mut a.link,false) && start_link(mut b.link,false)
-        pause(200)
-        let offer = ClubEvent {id:a.offer.clone(),author:me.clone(),target:a.peer.clone(),op:"dial",name:"J",time:50000,text:ephemeral(a.seed)}
-        let room = Online {club:Club {ready:true,me:a.peer.clone(),acts:[offer.clone()]}}
-        assert ringing(room,55000) is .Some(_)
-        assert ringing(room,141000) is .None
-        room.club.blocked.push(me.clone())
-        assert ringing(room,55000) is .None
-        assert call_keys(mut b.wire,b.seed,offer.text,a.offer,a.peer,me)
-        let sealed = packet(b.wire.send_key,1,0,0,1,local_sdp(b.link))
-        let p = Pairing {offer:a.offer.clone(),key:ephemeral(b.seed),box:std.enc.base64_str(sealed,.Standard)}
-        let e = ClubEvent {id:"11111111111111111111111111111111",name:"B",author:a.peer.clone(),time:51000,op:"answer",target:me.clone(),text:std.json.encode(p)}
-        let nonce: [u8;12] = [2;12]
-        let .Some(row) = sign_event(secret,me,other,e,nonce) else { assert false; return }
-        let .Some(answer) = open_event(secret,me,row) else { assert false; return }
-        assert !accept_pairing(mut a,me,"games",answer)
-        assert accept_pairing(mut a,me,"general",answer)
-        let path = packet(a.wire.send_key,1,0,0,1,local_sdp(a.link))
-        let route = Pairing {offer:a.offer.clone(),key:ephemeral(a.seed),box:std.enc.base64_str(path,.Standard)}
-        let reply = ClubEvent {id:"22222222222222222222222222222222",name:"A",author:me.clone(),time:52000,op:"route",target:a.peer.clone(),text:std.json.encode(route)}
-        assert accept_pairing(mut b,a.peer,"general",reply)
-        for _i in 0..100u64 { if connected(a.link) && connected(b.link) { break }; pause(30) }
-        assert connected(a.link) && connected(b.link)
-        call_send(a.link,mut a.wire,2,Vec.filled<u8>(960,37))
-        call_send(a.link,mut a.wire,3,Vec.filled<u8>(5401,61))
-        let data = Vec.filled<u8>(1200,0)
-        let heard = false
-        let saw = false
-        for _i in 0..80u64 {
-            let n = AQ.pull(b.link.pair.app,mut data.items.slice_mut(0,1200),128)
-            if n <= 0 { pause(10); continue }
-            let (kind,raw) = unpack(mut b.wire,data[0..n.to_u64()],false)
-            if kind == 2 { heard = raw.len() == 960 && raw[959] == 37 }
-            if kind == 3 { saw = raw.len() == 5401 && raw[5400] == 61 }
-            if heard && saw { break }
-        }
-        assert heard && saw
-    }
 }

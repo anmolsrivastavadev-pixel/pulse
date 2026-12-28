@@ -6,11 +6,13 @@ struct Direct {
     link: IceLink = IceLink {}, wire: Wire = Wire {}, seed: Vec<u8> = []
     mic: Voice = Voice {}, speaker: Voice = Voice {}, echo: Echo = Echo {}
     video: Capture = Capture {}, screen: Screen = Screen {}
+    seat_id: str = "", label: str = ""
     peer: str = "", offer: str = "", caller: bool = false
     began: u64 = 0, checked: u64 = 0, received: u64 = 0, ping: u64 = 0
     shown: u64 = 0, sent: bool = false, remote: bool = false
 }
 struct CallPanel {
+    group: bool = false, members: str = "", invite: str = ""
     name: str = "", status: str = "", mic: bool = false, camera: bool = false
     incoming: str = "", dismissed: str = "", live: bool = false
 }
@@ -98,16 +100,16 @@ fn negotiate_call(mut s: State,mut d: Direct,now: u64) -> bool needs {Ice,std.sy
     }
     true
 }
-fn exchange_media(mut s: State,mut d: Direct,now: u64) needs {Ice,AV,AQ,std.Unsafe} {
+fn receive_peer(mut s: State,mut d: Direct,now: u64) -> bool needs {Ice,AV,AQ,std.Unsafe} {
     if now >= d.ping+1000 { d.ping = now; call_send(d.link,mut d.wire,1,[1]) }
     let raw = Vec.filled<u8>(1200,0)
     for _i in 0..96u64 {
-        let n = AQ.pull(d.link.pair.app,mut raw.items.slice_mut(0,1200),128)
+        let n = next_packet(d.link.pair,mut raw.items.slice_mut(0,1200))
         if n <= 0 { break }
         let (kind,data) = unpack(mut d.wire,raw[0..n.to_u64()],false)
         if kind == 0 { continue }
-        if kind == 4 { hangup(mut s,mut d,"Call ended."); return }
-        d.received = now; s.call.live = true; s.call.status = "Connected"
+        if kind == 4 { return false }
+        d.received = now
         if kind == 2 {
             if d.speaker.queue == 0 && !voice_start(mut d.speaker,false) { s.note = "Cannot start audio output."; continue }
             voice_play(d.speaker,data); remember_echo(mut d.echo,data)
@@ -115,6 +117,11 @@ fn exchange_media(mut s: State,mut d: Direct,now: u64) needs {Ice,AV,AQ,std.Unsa
         if kind == 3 { show_frame(mut d.screen,data); d.shown = now }
     }
     if d.screen.window != 0 && now > d.shown+2000 { close_video(mut d.screen) }
+    true
+}
+fn exchange_media(mut s: State,mut d: Direct,now: u64) needs {Ice,AV,AQ,std.Unsafe} {
+    if !receive_peer(mut s,mut d,now) { hangup(mut s,mut d,"Call ended."); return }
+    if d.received != 0 { s.call.live = true; s.call.status = "Connected" }
     if s.call.mic {
         let audio = std.bytes.Bytes.new()
         voice_read(d.mic,mut audio)

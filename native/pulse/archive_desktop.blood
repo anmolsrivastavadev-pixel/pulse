@@ -32,7 +32,7 @@ fn finish_job(move j: Job) {
 fn do_transfer(move q: Transfer) -> str needs {std.sys.Process} { history_post(q.secret,q.payload,q.permit) }
 fn begin_transfer(mut o: Online,mut j: Job,kind: str) needs {std.sys.Threads,std.sys.Process} {
     if o.secret == "" || !(j is .Idle) || kind == "older" && o.older == "" { return }
-    let data = if kind == "send" { std.json.encode(Batch {op:"append",rows:[o.pending[0].clone()]}) }
+    let data = if kind == "send" { pending_batch(o) }
         else { std.json.encode(Fetch {before: if kind == "older" { o.older.clone() } else if kind == "backfill" { o.club.before.clone() } else { "0" }}) }
     let q = Transfer {secret:o.secret.clone(),payload:move data,permit:o.club.permit.clone()}
     match std.sys.Thread.spawn(move q,{move item => do_transfer(move item)}) {

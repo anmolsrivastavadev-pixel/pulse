@@ -10,11 +10,21 @@ The app signs an event with the device's Ed25519 key and encrypts it with AES-GC
 
 The operator Mac stores its issuer key as a private file in the Pulse Blood data directory. Mac signing keys and saved codes use Keychain. The profile list can include community titles. Windows and Linux use local signing key files in the user's private profile directory. Protect those files and your OS account. A copied code, clipboard history, private key or unlocked session may grant access. Android and iOS store the signing key and encrypted cache in the app sandbox. Reopening the room needs its full code. Backups or another person with device access may expose these files.
 
-## Direct Mac calls
+## Optional community alerts
+
+The Mac owner can opt in for the group. Updated clients request one generic notification on a new post or group invitation. The archive sends a derived topic and fixed text to ntfy.sh. The provider and subscribers can learn timing and link events. The provider can also see subscriber network addresses. Anyone with the topic can read or forge alerts. Keep it private, including clipboard history. Never use an alert as proof of a message or caller. Check the signed event in Pulse.
+
+The owner setting is enforced by cooperating clients. The server cannot inspect encrypted event types. A modified client with a valid permit can set the notification flag. Disabling alerts stops future requests from synced clients. Unsubscribe in ntfy to stop receiving them. No Pulse device tokens are registered with Apple or Google.
+
+## Native community calls
+
+Joining a group sets up direct routes to the other participants, including people who enter during the three-minute join window. A new connection pauses local sharing. Verify the list again before turning the microphone or camera back on. Every connected device can record what it receives. Headphones are recommended. Keep the app open and hang up when done. Phone backgrounding interrupts capture.
+
+### Pairwise transport
 
 Only accept calls from people you trust. Check the device key through a separate trusted channel. Direct calls disclose IP addresses to the other participant. The client contacts Google's STUN server to discover a public route. A peer may learn local network addresses too. No TURN relay is configured.
 
-The community archive carries signed offers, replies and encrypted ICE descriptions. All invite holders can observe call participants and timing. The two devices derive direction-specific keys from fresh X25519 key pairs with HKDF-SHA256. The call identifier and participating device identifiers bind the keys to the session. ICE descriptions and media use AES-GCM with distinct nonce fields. The receiver discards invalid packets, replays and incomplete frames. The archive does not carry audio or video. This protocol has no independent security review. The app does not verify a real-world identity or guarantee secure erasure.
+The community archive carries signed offers, replies and encrypted ICE descriptions. All invite holders can observe call participants and timing. For each pair the two devices derive direction-specific keys from fresh X25519 key pairs with HKDF-SHA256. The call identifier and participating device identifiers bind the keys to the session. ICE descriptions and media use AES-GCM with distinct nonce fields. The receiver discards invalid packets, replays and incomplete frames. The archive does not carry audio or video. This protocol has no independent security review. The app does not verify a real-world identity or guarantee secure erasure.
 
 The separate browser call buttons open a channel-specific web room. The browser receives its room secret. Anyone with the community code can derive that link. The browser edition has its own calling and encryption model. No community history is sent to that web room.
 

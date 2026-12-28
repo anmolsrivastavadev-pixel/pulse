@@ -1,0 +1,53 @@
+namespace pulse
+
+fn device_input(screen: bool) -> u64 needs {AV} {
+    if screen { return 0 }
+    let devices = AV.one(AV.cls(c"AVCaptureDevice"),AV.sel(c"devicesWithMediaType:"),ns(c"vide"))
+    let n = AV.send(devices,AV.sel(c"count"))
+    for i in 0..n {
+        let camera = AV.one(devices,AV.sel(c"objectAtIndex:"),i)
+        if AV.send(camera,AV.sel(c"position")) == 2 {
+            return AV.two(alloc(c"AVCaptureDeviceInput"),AV.sel(c"initWithDevice:error:"),camera,0)
+        }
+    }
+    0
+}
+fn camera_sample(mut _v: Capture,_payload: str) {}
+fn audio_session(start: bool) needs {Kit} {
+    let session = Kit.send(Kit.cls(c"AVAudioSession"),Kit.sel(c"sharedInstance"))
+    if start {
+        let _ = Kit.three(session,Kit.sel(c"setCategory:withOptions:error:"),apple_string(c"AVAudioSessionCategoryPlayAndRecord"),8,0)
+    }
+    let _ = Kit.two(session,Kit.sel(c"setActive:error:"),if start { 1 } else { 0 },0)
+}
+@c_fn("pulse_background")
+pub fn background(obj: u64,_cmd: u64,_scene: u64) {
+    provide {Kit,Bridge} {
+        let fd = front(obj)
+        if fd >= 0 { let _ = Bridge.put(fd,std.json.encode(Input {action:13}),flags()) }
+        audio_session(false)
+    }
+}
+fn paint_call(win: u64,d: Display) needs {Kit} {
+    let status = widget(win,22)
+    let image_view = widget(win,23)
+    let _ = Kit.one(widget(win,21),Kit.sel(c"setHidden:"),if d.call == "" { 1 } else { 0 })
+    for tag in [8u64,30] { let _ = Kit.one(widget(win,tag),Kit.sel(c"setHidden:"),if d.joined_call { 0 } else { 1 }) }
+    let _ = Kit.two(widget(win,7),Kit.sel(c"setTitle:forState:"),string(d.call),0)
+    let _ = Kit.two(widget(win,8),Kit.sel(c"setTitle:forState:"),if d.mic { apple_string(c"Mute") } else { apple_string(c"Mic on") },0)
+    let _ = Kit.two(widget(win,30),Kit.sel(c"setTitle:forState:"),if d.camera { apple_string(c"Stop video") } else { apple_string(c"Camera") },0)
+    let _ = Kit.one(status,Kit.sel(c"setHidden:"),if d.call == "" { 1 } else { 0 })
+    if d.topic != "" {
+        let board = Kit.send(Kit.cls(c"UIPasteboard"),Kit.sel(c"generalPasteboard"))
+        let _ = Kit.one(board,Kit.sel(c"setString:"),string(d.topic))
+        label(widget(win,11),"Topic copied. Subscribe in ntfy.")
+    }
+    label(status,if d.joined_call { d.status.clone() } else { "Group calls share IP addresses with participants." })
+    let _ = Kit.one(image_view,Kit.sel(c"setHidden:"),if d.photo == "" { 1 } else { 0 })
+    if d.photo != "" {
+        let data = Kit.two(Kit.send(Kit.cls(c"NSData"),Kit.sel(c"alloc")),Kit.sel(c"initWithBase64EncodedString:options:"),string(d.photo),0)
+        let _ = Kit.one(image_view,Kit.sel(c"setImage:"),Kit.one(Kit.cls(c"UIImage"),Kit.sel(c"imageWithData:"),data))
+        Kit.release(data)
+        label(status,"${d.who} · ${d.status}")
+    } else { let _ = Kit.one(image_view,Kit.sel(c"setImage:"),0) }
+}

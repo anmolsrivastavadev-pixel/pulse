@@ -10,6 +10,7 @@ struct Client {
     title: str = "Pulse   /   Connect", log: str = "", note: str = "", next: u64 = 0
 }
 struct Window {
+    call: u64, mic: u64, cam: u64, conference: u64
     frame: u64, heading: u64, feed: u64, compose: u64, password: u64, login: u64
     back: u64, forward: u64, send: u64, status: u64
 }
@@ -73,7 +74,7 @@ fn chat_step(mut c: Client,event: u64,secret: str,input: str) -> bool needs {std
     event == 1 || event == 4
 }
 pub fn main() -> u8 {
-    provide {std.sys.Host,Native,std.Unsafe,std.sys.Threads.Live} {
+    provide {std.Unsafe} { provide {Ice,AQ,AV,std.sys.Host,Native,std.sys.Threads.Live} {
         let args = std.os.args()
         let target = if args.len() == 0 { LOCAL } else { args[0].clone() }
         let ca = std.sys.Fs.read_text("ca.pem") ?? ""
@@ -82,10 +83,25 @@ pub fn main() -> u8 {
         defer dispose(w)
         let job: Job = .Idle
         defer finish_job(move job)
+        let q = Conference {}
+        defer release_group(mut q.g)
+        let previous = ""
         let last = ""
         loop {
             let event = events(w)
             if event == 9 { break }
+            if event >= 7 && c.remote.club.owner == "" { put(w.status,"Join an online community to use native calls."); continue }
+            step_call(mut c,mut q,event)
+            let status = if q.g.room == "" { "Group calls share IP addresses. Requires GStreamer." } else { conference_status(q) }
+            let summary = "$status/${q.state.call.mic}/${q.state.call.camera}/${call_label(q)}"
+            if previous != summary {
+                previous = move summary
+                put(w.conference,status)
+                put(w.call,call_label(q))
+                put(w.mic,if q.state.call.mic { "Mute" } else { "Mic on" })
+                put(w.cam,if q.state.call.camera { "Video off" } else { "Video on" })
+            }
+            if event >= 7 { put(w.status,c.note); continue }
             if event != 0 || last == "" || (c.snapshot.me != 0 && millis_now() >= c.next) || (c.remote.secret != "" && (millis_now() >= c.remote.due || c.remote.busy != "")) {
                 let secret = if event == 1 { read(w.password) } else { "" }
                 let input = if event != 0 { read(w.compose) } else { "" }
@@ -103,4 +119,4 @@ pub fn main() -> u8 {
         }
         0
     }
-}
+} }

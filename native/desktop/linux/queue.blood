@@ -1,0 +1,14 @@
+namespace pulse
+@repr(C)
+struct PipePair { app: i32 = -1, driver: i32 = -1 }
+fn gst_modules() -> (u64,u64) needs {AQ} {
+    (AQ.load(c"libgstreamer-1.0.so.0",2),AQ.load(c"libgstapp-1.0.so.0",2))
+}
+priv extern service AQ {
+    fn load(name: std.ffi.CStr,mode: i32) -> u64 = "dlopen"
+    fn sym(lib: u64,name: std.ffi.CStr) -> u64 = "dlsym"
+    fn pair(family: i32,kind: i32,proto: i32,mut pair: PipePair) -> i32 = "socketpair"
+    fn close(fd: i32) -> i32 = "close"
+    fn write(fd: i32,addr: u64,n: u64,flags: i32) -> i64 = "send"
+    fn pull(fd: i32,mut data: [u8],flags: i32) -> i64 = "recv"
+}

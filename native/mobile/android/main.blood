@@ -1,6 +1,7 @@
 namespace pulse
 
 priv extern service DisplayLoop {
+    @c_symbol("pulse_pause") fn paused() -> std.ffi.CFn<fn(u64)>
     fn current() -> u64 = "AChoreographer_getInstance"
     fn after(loop_ptr: u64,cb: u64,data: u64,delay: i64) = "AChoreographer_postFrameCallbackDelayed"
     fn reserve(size: u64) -> u64 = "malloc"
@@ -44,9 +45,10 @@ fn element(env: JniEnv,a: JObject,parent: JObject,id: i32,cls: str,weight: bool 
     invoke(env,v,"android/view/View","setId","(I)V",[JValue.from_i32(id)])?
     if !parent.is_null() {
         let p = find_class(env,"android/widget/LinearLayout$$LayoutParams")?
-        let button = id <= 6
+        let button = id <= 9 || id == 20
         let params = new_object_a(env,p,get_method_id(env,p,"<init>","(IIF)V")?,[
-            JValue.from_i32(if button { 0 } else { -1 }),JValue.from_i32(if weight { 0 } else { -2 }),JValue.from_f32(if button || weight { 1.0 } else { 0.0 })])?
+            JValue.from_i32(if button { 0 } else if id == 23 { 180 } else { -1 }),JValue.from_i32(if id == 23 { 240 } else if id == 24 { 390 } else if weight { 0 } else { -2 }),JValue.from_f32(if button || weight { 1.0 } else { 0.0 })])?
+        if id == 23 { set_int_field(env,params,get_field_id(env,p,"gravity","I")?,1)? }
         invoke(env,parent,"android/view/ViewGroup","addView","(Landroid/view/View;Landroid/view/ViewGroup$$LayoutParams;)V",[JValue.from_obj(v),JValue.from_obj(params)])?
     }
     v
@@ -77,6 +79,19 @@ fn show(env: JniEnv,a: JObject) needs {std.Unsafe,JniCall} fails {JniError} {
     put_string(env,name,"Display name","setHint")?
     invoke(env,name,"android/widget/TextView","setSingleLine","(Z)V",[JValue.from_bool(true)])?
     let bar = element(env,a,root,19,"android/widget/LinearLayout")?
+    let group = element(env,a,root,21,"android/widget/LinearLayout")?
+    let info = element(env,a,root,22,"android/widget/TextView")?
+    invoke(env,info,"android/widget/TextView","setTextIsSelectable","(Z)V",[JValue.from_bool(true)])?
+    let camera = element(env,a,root,23,"android/view/TextureView")?
+    let picture = element(env,a,root,24,"android/widget/ImageView")?
+    hide(env,camera,true)?; hide(env,picture,true)?; hide(env,group,true)?
+    let actions = ["Group call","Mic on","Camera","ntfy"]
+    for k in 0..4u64 {
+        let id = if k == 3 { 20 } else { (k+7).to_i32() }
+        let btn = element(env,a,group,id,"android/widget/ToggleButton")?
+        invoke(env,btn,"android/widget/TextView","setAllCaps","(Z)V",[JValue.from_bool(false)])?
+        caption(env,btn,actions[k])?
+    }
     let scroll = element(env,a,root,16,"android/widget/ScrollView",true)?
     let log = element(env,a,scroll,13,"android/widget/TextView")?
     invoke(env,log,"android/widget/TextView","setTextSize","(F)V",[JValue.from_f32(17.0)])?
@@ -99,11 +114,21 @@ fn tick(env: JniEnv,a: JObject,fd: i32) -> bool needs {Bridge,std.Unsafe,JniCall
     if call_boolean_method_a(env,a,get_method_id(env,cls,"isDestroyed","()Z")?,[])? { return false }
     let check = find_class(env,"android/widget/CompoundButton")?
     let method = get_method_id(env,check,"isChecked","()Z")?
-    for i in 1..7u64 {
+    let focused = call_boolean_method_a(env,a,get_method_id(env,cls,"hasWindowFocus","()Z")?,[])?
+    if focused {
+        let _ = Bridge.put(fd,std.json.encode(Input {action:11}),flags())
+        if (try camera_tick(env,a,fd)) is .Err(_) {
+            let _ = try exception_clear(env); let _ = try stop_preview(env,a); let _ = try exception_clear(env)
+            let _ = Bridge.put(fd,std.json.encode(Input {action:15}),flags())
+        }
+    }
+    for i in [1u64,2,3,4,5,6,7,8,9,20] {
         let v = get_view(env,a,i.to_i32())?
         if !call_boolean_method_a(env,v,method,[])? { continue }
         invoke(env,v,"android/widget/CompoundButton","setChecked","(Z)V",[JValue.from_bool(false)])?
-        let input = Input {action:i,invite:value_of(env,get_view(env,a,12)?)?,body:value_of(env,get_view(env,a,if i == 1 { 15 } else { 14 })?)?}
+        if (i == 8 || i == 9) && !request_device(env,a,i == 9)? { continue }
+        let action = if i == 9 { 10 } else if i == 20 { 14 } else { i }
+        let input = Input {action,invite:value_of(env,get_view(env,a,12)?)?,body:value_of(env,get_view(env,a,if i == 1 { 15 } else { 14 })?)?}
         if Bridge.put(fd,std.json.encode(input),flags()) <= 0 { put_string(env,get_view(env,a,11)?,"Could not queue action.")? }
     }
     let raw = pull(fd,64000)
@@ -128,8 +153,9 @@ fn tick(env: JniEnv,a: JObject,fd: i32) -> bool needs {Bridge,std.Unsafe,JniCall
         }
         return true
     }
+    render_call(env,a,d)?
     put_string(env,get_view(env,a,10)?,d.title)?
-    put_string(env,get_view(env,a,11)?,d.note)?
+    put_string(env,get_view(env,a,11)?,if d.topic == "" { d.note } else { "Topic copied. Subscribe in ntfy." })?
     put_string(env,get_view(env,a,13)?,d.log)?
     let view = get_view(env,a,16)?
     invoke(env,view,"android/widget/ScrollView","smoothScrollTo","(II)V",[JValue.from_i32(0),JValue.from_i32(999999)])?
@@ -177,6 +203,9 @@ pub fn launch(activity: u64,_saved: u64,_size: u64) {
         let ref = new_global_ref(env,obj) ?? { DisplayLoop.release(data); return }
         let fd = start_phone()
         if fd < 0 { let _ = try delete_global_ref(env,move ref); DisplayLoop.release(data); return }
+        let callbacks = std.ffi.Ptr.from_raw<u64>(activity).read()
+        std.ffi.MutPtr.from_raw<u64>(activity+56).write(fd.to_u64()+1)
+        std.ffi.MutPtr.from_raw<u64>(callbacks+24).write(DisplayLoop.paused().raw())
         let ptr = std.ffi.MutPtr.from_raw<u64>(data)
         ptr.write(env.raw()); ptr.write_at(1,GlobalRef.into_raw(move ref)); ptr.write_at(2,fd.to_u64())
         DisplayLoop.after(DisplayLoop.current(),DisplayLoop.frame().raw(),data,100)

@@ -1,0 +1,19 @@
+namespace pulse
+
+struct Screen { window: u64 = 0, frame: str = "" }
+fn close_video(mut s: Screen) needs {AV} { s = Screen {} }
+fn show_frame(mut s: Screen,data: [u8]) needs {AV} {
+    if data.len() > 32000 { return }
+    let .Some(head) = image.probe(data,image.Caps {max_pixels:500000}) else { return }
+    if !(head.format is .Jpeg) || head.w > 480 || head.h > 960 { return }
+    s.frame = std.enc.base64_str(data,.Standard)
+    s.window = 1
+}
+fn current_picture(q: Conference,now: u64) -> (str,str) {
+    let count = q.g.links.len()
+    for i in 0..count {
+        let d = q.g.links[(i+now/3000)%count]
+        if d.screen.frame != "" && d.shown+1800 >= now { return (d.screen.frame.clone(),d.label.clone()) }
+    }
+    ("","")
+}

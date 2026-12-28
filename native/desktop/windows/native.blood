@@ -31,10 +31,14 @@ fn control(parent: u64,kind: str,text: str,x: i32,y: i32,width: i32,height: i32,
     handle
 }
 fn open_window() -> Option<Window> needs {Native} {
-    let frame = control(0,"STATIC","Pulse",100,100,804,626)
+    let frame = control(0,"STATIC","Pulse",100,100,804,720)
     if frame == 0 { return .None }
     let _ = control(frame,"STATIC","Invite or profile key",18,20,175,24)
     let w = Window {
+        call: control(frame,"BUTTON","Group call",18,580,130,31)
+        mic: control(frame,"BUTTON","Mic on",156,580,130,31)
+        cam: control(frame,"BUTTON","Video on",294,580,130,31)
+        conference: control(frame,"STATIC","",18,622,743,40)
         frame, password: control(frame,"EDIT","",190,16,444,28,0x8000a0)
         login: control(frame,"BUTTON","Connect",646,16,115,30)
         heading: control(frame,"STATIC","Pulse",18,65,491,25)
@@ -76,6 +80,9 @@ fn events(w: Window) -> u64 needs {Native} {
             if msg.hwnd == w.back { return 2 }
             if msg.hwnd == w.forward { return 3 }
             if msg.hwnd == w.send { return 4 }
+            if msg.hwnd == w.call { return 7 }
+            if msg.hwnd == w.mic { return 8 }
+            if msg.hwnd == w.cam { return 10 }
         }
     }
     if Native.alive(w.frame) == 0 { return 9 }

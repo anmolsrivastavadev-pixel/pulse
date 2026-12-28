@@ -2,6 +2,10 @@
 
 The public deployment serves the download page, a lightweight [health response](https://pulse-blood-cloud.vercel.app/health) and the community archive at `POST /api/pulse`. The executable is an x86-64 Linux Blood binary called `bootstrap`. It runs on demand through the Lambda Runtime API on Vercel. There is no background computer, scheduled keepalive or local tunnel. Vercel provides HTTPS, compute and private Blob storage.
 
+## Optional notifications
+
+After a successful new append with `wake` set, the service attempts one HTTPS request to ntfy.sh with a derived topic and fixed text. A timeout or rate-limit response leaves the storage receipt intact. Previously stored rows in the current head are acknowledged without repeating the request. There is no delivery queue. Older clients omit the flag. Clients check the signed owner preference locally. A permit holder with a custom client can request an alert regardless of that preference. See the [privacy notes](../../SECURITY.md) and [subscription steps](../../README.md#get-optional-push-alerts).
+
 ## Protocol
 
 Each community has a random key. The creator uses a local deployment key to authorize a derived access token. Other devices can use the permit in their invite. The server checks the permit against the configured public key before storage access. It receives an access token and ciphertext. Plaintext, the room key and the issuer private key stay on clients.

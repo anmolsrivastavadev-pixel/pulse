@@ -1,0 +1,136 @@
+namespace pulse
+
+// On Apple platforms a serial capture queue publishes its latest frame. Encoding occurs
+// on demand so a slow network cannot accumulate unsent camera frames.
+struct Capture { level: u64 = 0, good: u64 = 0, session: u64 = 0, sink: u64 = 0, output: u64 = 0, queue: u64 = 0, started: u64 = 0, last: u64 = 0 }
+@target(os: "macos")
+priv extern service AV {
+    fn cls(name: std.ffi.CStr) -> u64 = "objc_getClass"
+    fn sel(name: std.ffi.CStr) -> u64 = "sel_registerName"
+    fn subclass(base: u64,name: std.ffi.CStr,extra: u64) -> u64 = "objc_allocateClassPair"
+    fn register(cls: u64) = "objc_registerClassPair"
+    fn dispose(cls: u64) = "objc_disposeClassPair"
+    fn method(cls: u64,sel: u64,imp: u64,types: std.ffi.CStr) -> u8 = "class_addMethod"
+    fn send(obj: u64,sel: u64) -> u64 = "objc_msgSend"
+    fn one(obj: u64,sel: u64,a: u64) -> u64 = "objc_msgSend"
+    fn two(obj: u64,sel: u64,a: u64,b: u64) -> u64 = "objc_msgSend"
+    fn text(obj: u64,sel: u64,value: std.ffi.CStr) -> u64 = "objc_msgSend"
+    fn binary(obj: u64,sel: u64,data: [u8]) -> u64 = "objc_msgSend"
+    fn size(obj: u64,sel: u64,w: f64,h: f64) = "objc_msgSend"
+    fn release(obj: u64) = "objc_release"
+    fn pool() -> u64 = "objc_autoreleasePoolPush"
+    fn drain(pool: u64) = "objc_autoreleasePoolPop"
+    fn associate(obj: u64,key: u64,value: u64,mode: u64) = "objc_setAssociatedObject"
+    fn latest(obj: u64,key: u64) -> u64 = "objc_getAssociatedObject"
+    fn queue(name: std.ffi.CStr,attr: u64) -> u64 = "dispatch_queue_create"
+    fn free_queue(q: u64) = "dispatch_release"
+    fn pixels(sample: u64) -> u64 = "CMSampleBufferGetImageBuffer"
+    fn create(allocator: u64,width: u64,height: u64,format: u32,attributes: u64,mut out: AudioRef) -> i32 = "CVPixelBufferCreate"
+    fn dispose_pixels(buffer: u64) = "CVPixelBufferRelease"
+    fn lock(buffer: u64,mode: u64) -> i32 = "CVPixelBufferLockBaseAddress"
+    fn unlock(buffer: u64,mode: u64) -> i32 = "CVPixelBufferUnlockBaseAddress"
+    fn width(buffer: u64) -> u64 = "CVPixelBufferGetWidth"
+    fn height(buffer: u64) -> u64 = "CVPixelBufferGetHeight"
+    fn stride(buffer: u64) -> u64 = "CVPixelBufferGetBytesPerRow"
+    fn format(buffer: u64) -> u32 = "CVPixelBufferGetPixelFormatType"
+    fn base(buffer: u64) -> u64 = "CVPixelBufferGetBaseAddress"
+    fn display() -> u32 = "CGMainDisplayID"
+    fn authorized() -> u8 = "CGPreflightScreenCaptureAccess"
+    fn request() -> u8 = "CGRequestScreenCaptureAccess"
+    @c_symbol("pulse_sample") fn sample() -> std.ffi.CFn<fn(u64,u64,u64,u64,u64)>
+}
+fn ns(value: std.ffi.CStr) -> u64 needs {AV} {
+    AV.text(AV.cls(c"NSString"),AV.sel(c"stringWithUTF8String:"),value)
+}
+fn alloc(name: std.ffi.CStr) -> u64 needs {AV} { AV.send(AV.cls(name),AV.sel(c"alloc")) }
+fn make_obj(name: std.ffi.CStr) -> u64 needs {AV} { AV.send(AV.cls(name),AV.sel(c"new")) }
+@target(os: "macos")
+@c_fn("pulse_sample")
+priv fn sample_cb(sink: u64,_cmd: u64,_output: u64,sample: u64,_connection: u64) {
+    provide {AV} {
+        let pool = AV.pool()
+        defer AV.drain(pool)
+        let pixel = AV.pixels(sample)
+        if pixel == 0 { return }
+        let frame = AV.one(AV.cls(c"CIImage"),AV.sel(c"imageWithCVPixelBuffer:"),pixel)
+        if frame != 0 { AV.associate(sink,sink,frame,769) }
+    }
+}
+fn make_sink() -> u64 needs {AV} {
+    let name = c"PulseCaptureReceiver"
+    if AV.cls(name) == 0 {
+        let cls = AV.subclass(AV.cls(c"NSObject"),name,0)
+        if cls == 0 { return 0 }
+        if AV.method(cls,AV.sel(c"captureOutput:didOutputSampleBuffer:fromConnection:"),AV.sample().raw(),c"v@:@@@") == 0 {
+            AV.dispose(cls); return 0
+        }
+        AV.register(cls)
+    }
+    make_obj(name)
+}
+fn video_stop(mut v: Capture) needs {AV} {
+    if v.session != 0 { let _ = AV.send(v.session,AV.sel(c"stopRunning")) }
+    if v.output != 0 { let _ = AV.two(v.output,AV.sel(c"setSampleBufferDelegate:queue:"),0,0) }
+    AV.release(v.output); AV.release(v.session); AV.release(v.sink)
+    if v.queue != 0 { AV.free_queue(v.queue) }
+    v = Capture {}
+}
+fn video_setup(mut v: Capture,screen: bool) -> bool needs {AV} {
+    let pool = AV.pool()
+    defer AV.drain(pool)
+    v.session = make_obj(c"AVCaptureSession")
+    v.output = make_obj(c"AVCaptureVideoDataOutput")
+    v.sink = make_sink()
+    v.queue = AV.queue(c"chat.pulse.capture",0)
+    if v.session == 0 || v.output == 0 || v.sink == 0 || v.queue == 0 { return false }
+    let input = device_input(screen)
+    if input == 0 { return false }
+    defer AV.release(input)
+    if AV.one(v.session,AV.sel(c"canAddInput:"),input) == 0 { return false }
+    let _ = AV.one(v.session,AV.sel(c"addInput:"),input)
+    if !screen {
+        let preset = ns(c"AVCaptureSessionPreset640x480")
+        if AV.one(v.session,AV.sel(c"canSetSessionPreset:"),preset) != 0 { let _ = AV.one(v.session,AV.sel(c"setSessionPreset:"),preset) }
+    }
+    let fmt = AV.one(AV.cls(c"NSNumber"),AV.sel(c"numberWithUnsignedInt:"),0x42475241)
+    let settings = AV.two(AV.cls(c"NSDictionary"),AV.sel(c"dictionaryWithObject:forKey:"),fmt,ns(c"PixelFormatType"))
+    let _ = AV.one(v.output,AV.sel(c"setVideoSettings:"),settings)
+    let _ = AV.one(v.output,AV.sel(c"setAlwaysDiscardsLateVideoFrames:"),1)
+    let _ = AV.two(v.output,AV.sel(c"setSampleBufferDelegate:queue:"),v.sink,v.queue)
+    if AV.one(v.session,AV.sel(c"canAddOutput:"),v.output) == 0 { return false }
+    let _ = AV.one(v.session,AV.sel(c"addOutput:"),v.output)
+    let _ = AV.send(v.session,AV.sel(c"startRunning"))
+    AV.send(v.session,AV.sel(c"isRunning")) != 0
+}
+fn encode_bgra(base: u64,w: u64,h: u64,pitch: u64,level: u64 = 0) -> Vec<u8> needs {std.Unsafe} {
+    if base == 0 || w < 2 || h < 2 || w > 16384 || h > 16384 || pitch < 4*w || pitch > 262144 { return [] }
+    let width = std.num.min(w,if level == 0 { 480 } else if level == 1 { 320 } else { 192 })
+    let height = std.num.max(1u64,h*width/w)
+    if height > 960 { return [] }
+    let pixels = Vec.with_capacity_u8(width*height*4)
+    for y in 0..height {
+        let row = base+(y*h/height)*pitch
+        for x in 0..width {
+            let b = std.ffi.Ptr.from_raw<u32>(row+4*(x*w/width)).read()
+            pixels.push(((b>>16)&255).to_u8())
+            pixels.push(((b>>8)&255).to_u8())
+            pixels.push((b&255).to_u8())
+            pixels.push(255)
+        }
+    }
+    image.jpeg_encode_420(image.Image {w: width.to_u32(),h: height.to_u32(),pixels: move pixels},if level == 0 { 62 } else if level == 1 { 52 } else { 40 }) ?? []
+}
+fn video_frame(mut v: Capture,now: u64) -> str needs {AV,std.Unsafe} {
+    if v.sink == 0 || now < v.last+100+v.level*100 { return "" }
+    let pool = AV.pool()
+    defer AV.drain(pool)
+    let frame = AV.latest(v.sink,v.sink)
+    if frame == 0 { return "" }
+    let pix = AV.send(frame,AV.sel(c"pixelBuffer"))
+    if pix == 0 || AV.format(pix) != 0x42475241 || AV.lock(pix,1) != 0 { return "" }
+    defer { let _ = AV.unlock(pix,1) }
+    let bytes = encode_bgra(AV.base(pix),AV.width(pix),AV.height(pix),AV.stride(pix),v.level)
+    if bytes.is_empty() || bytes.len() > 196608 { return "" }
+    v.last = now
+    std.enc.hex_str(bytes)
+}

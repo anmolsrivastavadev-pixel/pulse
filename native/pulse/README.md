@@ -1,4 +1,4 @@
-# Pulse Blood 0.15.0 · Self-hosting guide
+# Pulse Blood 0.16.0 · Self-hosting guide
 
 Pulse is a self-hosted community chat app. The Apple silicon Mac app runs both the native client and the host. The Windows and Linux packages contain a native text chat client and a separate host with a browser interface. The [mobile apps](../mobile) have their own native screens for online communities. Use a browser for a private profile server.
 
@@ -45,7 +45,7 @@ In **Your profile**, game sharing is off by default. Turning it on checks for re
 
 The phone icon joins a room in listening mode. The microphone starts voice. Video and screen sharing preserve the microphone setting. Use the microphone button to unmute or mute independently. The screen button shares the main display. Use the active control or **Leave** to stop. Check macOS camera, microphone and screen recording permissions and use headphones.
 
-Voice uses 16 kHz mono PCM in 30 ms frames. Apple capture services supply pixel buffers to a Blood JPEG encoder. Slow requests lower video width, quality and frame rate from 480 pixels and up to ten frames per second to 320 or 192 pixels. A local filter estimates one dominant speaker echo and subtracts it when the microphone signal closely matches recent playback. The Mac allocates playback streams on demand. Host bandwidth, frame queues and client resources still limit capacity. Media stays in a short in-memory relay. Live camera capture, screen recording and real calls between devices remain unverified. Expect latency on slower hosts. The browser and WebViews do not support calls.
+Voice uses 16 kHz mono PCM in 30 ms frames. Apple capture services supply pixel buffers to a Blood JPEG encoder. Slow requests lower video width, quality and frame rate from 480 pixels and up to ten frames per second to 320 or 192 pixels. A local filter estimates one dominant speaker echo and subtracts it when the microphone signal closely matches recent playback. The Mac allocates playback streams on demand. Host bandwidth, frame queues and client resources still limit capacity. Media stays in a short in-memory relay. Live camera capture, screen recording and real calls between devices remain unverified. Expect latency on slower hosts. The local profile browser lacks calls. See [native group calling](../../README.md#make-a-native-group-call) for online communities.
 
 ## Hosting and storage
 

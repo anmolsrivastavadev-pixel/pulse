@@ -1,0 +1,114 @@
+namespace pulse
+
+// GStreamer 1.20+ is optional. Only constant pipelines are parsed. Each peer
+// has a separate playback pipeline. No network URI is passed to a plugin.
+const FRAME: u64 = 960
+priv extern service AV {
+    @indirect priv fn init(fnptr: u64,argc: u64,argv: u64,err: u64) -> i32
+    @indirect priv fn parse(fnptr: u64,s: u64,err: u64) -> u64
+    @indirect priv fn pair(fnptr: u64,a: u64,b: u64) -> u64
+    @indirect priv fn one(fnptr: u64,obj: u64) -> u64
+    @indirect priv fn state(fnptr: u64,obj: u64,value: i32) -> i32
+    @indirect priv fn drop(fnptr: u64,obj: u64)
+    @indirect priv fn buffer(fnptr: u64,a: u64,n: u64,p: u64) -> u64
+    @indirect priv fn store(fnptr: u64,b: u64,offset: u64,data: [u8]) -> u64
+    @indirect priv fn extract(fnptr: u64,b: u64,offset: u64,mut data: [u8]) -> u64
+    @indirect priv fn push(fnptr: u64,source: u64,b: u64) -> i32
+}
+struct Pipeline {
+    root: u64 = 0, endpoint: u64 = 0, state: u64 = 0, drop: u64 = 0
+    pull: u64 = 0, buffer: u64 = 0, size: u64 = 0, extract: u64 = 0, unref: u64 = 0
+    allocate: u64 = 0, fill: u64 = 0, push: u64 = 0, queued: u64 = 0
+}
+struct Voice { queue: u64 = 0, pipe: Pipeline = Pipeline {} }
+struct Screen { window: u64 = 0, pipe: Pipeline = Pipeline {} }
+struct Capture { level: u64 = 0, good: u64 = 0, started: u64 = 0, last: u64 = 0, pipe: Pipeline = Pipeline {} }
+fn stop_pipeline(mut p: Pipeline) needs {AV} {
+    if p.root != 0 {
+        let _ = AV.state(p.state,p.root,1)
+        if p.endpoint != 0 { AV.drop(p.drop,p.endpoint) }
+        AV.drop(p.drop,p.root)
+    }
+    p = Pipeline {}
+}
+fn make_pipeline(mut p: Pipeline,spec: std.ffi.CStr) -> bool needs {AQ,AV} {
+    stop_pipeline(mut p)
+    let (core,app) = gst_modules()
+    if core == 0 || app == 0 { return false }
+    let init = AQ.sym(core,c"gst_init_check")
+    let parse = AQ.sym(core,c"gst_parse_launch")
+    let by_name = AQ.sym(core,c"gst_bin_get_by_name")
+    p.state = AQ.sym(core,c"gst_element_set_state"); p.drop = AQ.sym(core,c"gst_object_unref")
+    p.pull = AQ.sym(app,c"gst_app_sink_try_pull_sample"); p.buffer = AQ.sym(core,c"gst_sample_get_buffer")
+    p.size = AQ.sym(core,c"gst_buffer_get_size"); p.extract = AQ.sym(core,c"gst_buffer_extract")
+    p.unref = AQ.sym(core,c"gst_mini_object_unref")
+    p.allocate = AQ.sym(core,c"gst_buffer_new_allocate"); p.fill = AQ.sym(core,c"gst_buffer_fill")
+    p.push = AQ.sym(app,c"gst_app_src_push_buffer"); p.queued = AQ.sym(app,c"gst_app_src_get_current_level_bytes")
+    for f in [init,parse,by_name,p.state,p.drop,p.pull,p.buffer,p.size,p.extract,p.unref,p.allocate,p.fill,p.push,p.queued] { if f == 0 { return false } }
+    if AV.init(init,0,0,0) == 0 { return false }
+    p.root = AV.parse(parse,spec.as_ptr(),0)
+    if p.root == 0 { return false }
+    p.endpoint = AV.pair(by_name,p.root,c"pulseio".as_ptr())
+    if p.endpoint == 0 || AV.state(p.state,p.root,4) == 0 { stop_pipeline(mut p); return false }
+    true
+}
+fn sample_bytes(p: Pipeline,limit: u64) -> Vec<u8> needs {AV} {
+    if p.endpoint == 0 { return [] }
+    let sample = AV.pair(p.pull,p.endpoint,0)
+    if sample == 0 { return [] }
+    defer AV.drop(p.unref,sample)
+    let buf = AV.one(p.buffer,sample)
+    if buf == 0 { return [] }
+    let n = AV.one(p.size,buf)
+    if n == 0 || n > limit { return [] }
+    let bytes = Vec.filled<u8>(n,0)
+    if AV.extract(p.extract,buf,0,mut bytes.items.slice_mut(0,n)) != n { return [] }
+    move bytes
+}
+fn render_sample(p: Pipeline,data: [u8],limit: u64) needs {AV} {
+    if p.endpoint == 0 || data.len() == 0 || AV.one(p.queued,p.endpoint) >= limit { return }
+    let b = AV.buffer(p.allocate,0,data.len(),0)
+    if b == 0 { return }
+    if AV.store(p.fill,b,0,data) != data.len() { AV.drop(p.unref,b); return }
+    let _ = AV.push(p.push,p.endpoint,b)
+}
+fn voice_stop(mut v: Voice) needs {AV} { stop_pipeline(mut v.pipe); v.queue = 0 }
+fn voice_start(mut v: Voice,input: bool) -> bool needs {AV,AQ} {
+    let spec = if input {
+        c"autoaudiosrc ! audioconvert ! audioresample ! audio/x-raw,format=S16LE,rate=16000,channels=1,layout=interleaved ! audiobuffersplit output-buffer-duration=3/100 ! appsink name=pulseio sync=false max-buffers=6 drop=true"
+    } else {
+        c"appsrc name=pulseio is-live=true do-timestamp=true format=time caps=audio/x-raw,format=S16LE,rate=16000,channels=1,layout=interleaved ! audioconvert ! audioresample ! autoaudiosink sync=false"
+    }
+    if !make_pipeline(mut v.pipe,spec) { return false }
+    v.queue = v.pipe.root
+    true
+}
+fn voice_read(v: Voice,mut data: std.bytes.Bytes) needs {AV} {
+    for _i in 0..6u64 {
+        let sample = sample_bytes(v.pipe,FRAME)
+        if sample.len() != FRAME { break }
+        data.push_bytes(sample)
+    }
+}
+fn voice_play(v: Voice,data: [u8]) needs {AV} { render_sample(v.pipe,data,6*FRAME) }
+fn video_setup(mut v: Capture,_screen: bool) -> bool needs {AV,AQ} {
+    make_pipeline(mut v.pipe,c"autovideosrc ! videoconvert ! videoscale ! videorate ! video/x-raw,width=320,height=240,framerate=5/1 ! jpegenc quality=55 ! appsink name=pulseio max-buffers=1 drop=true sync=false")
+}
+fn video_stop(mut v: Capture) needs {AV} { stop_pipeline(mut v.pipe); v = Capture {} }
+fn video_frame(mut v: Capture,now: u64) -> str needs {AV} {
+    if now < v.last+150 { return "" }
+    let b = sample_bytes(v.pipe,196608)
+    if b.is_empty() { return "" }
+    v.last = now
+    std.enc.hex_str(b)
+}
+fn close_video(mut v: Screen) needs {AV} { stop_pipeline(mut v.pipe); v.window = 0 }
+fn show_frame(mut v: Screen,data: [u8]) needs {AV,AQ} {
+    let .Some(head) = image.probe(data,image.Caps {max_pixels:500000}) else { return }
+    if !(head.format is .Jpeg) || head.w > 480 || head.h > 960 { return }
+    if v.window == 0 {
+        if !make_pipeline(mut v.pipe,c"appsrc name=pulseio is-live=true do-timestamp=true format=time caps=image/jpeg,framerate=5/1 ! jpegdec ! videoconvert ! autovideosink sync=false") { return }
+        v.window = v.pipe.root
+    }
+    render_sample(v.pipe,data,196608)
+}

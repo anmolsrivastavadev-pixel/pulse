@@ -1,0 +1,51 @@
+namespace pulsecloud
+
+@derive(std.Json)
+struct Notice { topic: str, title: str = "Pulse", message: str = "New community activity. Open Pulse to catch up." }
+fn notification(access: str) -> str {
+    let hash = std.enc.hex_32(std.crypto.sha256("pulse-notify-v1/$access"))
+    std.json.encode(Notice {topic:"pulse-${hash[0..32]}"})
+}
+fn notify_topic(access: str) -> bool needs {http.Client} {
+    if access.len() != 64 || !std.enc.is_lower_hex(access) { return false }
+    let req = http.ClientRequest.post("https://ntfy.sh/").with_json_body(notification(access))
+        .with_timeout(http.ClientTimeout {total_ms:1800,headers_ms:1500,idle_ms:1000})
+    let reply = http.Client.execute(req) ?? return false
+    reply.status == 200
+}
+
+test "ntfy uses only an opaque derived topic and fixed text" {
+    provide {http.Client.Stub(http.ClientStubConfig.empty())} {
+        let access = std.enc.hex_32(std.crypto.sha256("sample"))
+        assert !notify_topic("invalid") && http.ClientStubCtrl.request_count() == 0
+        http.ClientStubCtrl.on_post("/",200,"{}")
+        assert notify_topic(access)
+        let body = notification(access)
+        assert !body.contains(access) && body.contains("pulse-") && body.contains("New community activity")
+        assert http.ClientStubCtrl.request_count() == 1
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.on_post("/",429,"limited")
+        assert !notify_topic(access)
+    }
+}
+
+test "push throttling preserves successful appends and failed writes never ping" {
+    provide {http.Client.Stub(http.ClientStubConfig.empty())} {
+        let v = Vault {token:"fixture",store:"testing"}
+        let access = std.enc.hex_32(std.crypto.sha256("sample"))
+        let key = std.enc.hex_32(std.crypto.sha256("store/$access"))
+        let row = Row {id:"00112233445566778899aabbccddeeff",box:std.enc.base64_str(Vec.filled<u8>(128,8),.Standard)}
+        for status in [200u16,409,503] {
+            http.ClientStubCtrl.clear_routes()
+            http.ClientStubCtrl.clear_requests()
+            http.ClientStubCtrl.on_get("/pulse-$key.json",404,"missing")
+            http.ClientStubCtrl.on_put("/api/blob/",status,"saved")
+            http.ClientStubCtrl.on_post("/",429,"try later")
+            let req = Request {op:"append",rows:[row.clone()],wake:true}
+            let box = Parcel {access:access.clone(),permit:"",data:std.json.encode(req)}
+            let result = channel(v,box)
+            assert result.statusCode == status.to_u64()
+            assert http.ClientStubCtrl.request_count() == (if status == 200 { 3 } else { 2 })
+        }
+    }
+}

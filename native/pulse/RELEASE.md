@@ -1,16 +1,14 @@
-# Pulse Blood 0.15.0 · Release checks
+# Pulse Blood 0.16.0 · Release checks
 
-## Online communities
+## Native group calling and community notifications
 
-The live Blood archive on Vercel and the older web rooms can operate independently of the owner’s Mac. The table below describes the separate profile server and longer-term release goals.
-
-- The Mac package passed 57 tests with local TLS, synthetic media, silent output, live web history, cloud community sync and an isolated offline queue enabled. A guest posted to a signed channel and a fresh client recovered that post without an active owner session.
-- Four backend tests passed. The live service rejected an invalid permit. An overlapping-write test retained all three confirmed writes and returned a conflict for the fourth.
-- Both assembled desktop clients passed four model and protocol tests on the Mac and cross-compiled for x64. Physical Windows and Linux runtime tests are still needed.
-- Android and iOS exchanged signed messages in an isolated live community. Each emulator displayed both messages with no pending deliveries. Four shared protocol and worker tests passed for each staged phone package on the Mac. The iOS host test excludes the UIKit launch entry. The simulator test used an injected disposable invite. No real conversation or signing secret is shipped in the binaries.
-- A Mac test exchanged three signed setup events through the online archive, established local ICE, verified muted defaults and hung up. Local agents exchanged synthetic audio and fragmented video bytes. Tests also covered tampering, reordered fragments, stale invitations, blocked peers and replay rejection. Set PULSE_ICE_TEST=1 to enable local transport tests. PULSE_CALL_TEST=1 additionally needs PULSE_TEST_ISSUER and an empty PULSE_TEST_CLUB_DIR. This consumes hosted archive operations.
-- Native mobile calling, a media relay, server-enforced community access controls, independent audit and guaranteed availability are outside this preview.
-
+- On one Apple silicon Mac, an Android emulator, an iPhone simulator and a non-graphical Mac client joined the same disposable community call through the live service. All three reported three participants. The two phone clients continued after the Mac client left. The simulator test injected an invite and actions in a separate test build. Release builds use the ordinary invite field.
+- Video from the emulated Android front camera appeared in the iOS app. Messages synchronized in both directions. Android kept the connection through a camera permission prompt. Moving Pulse to the background stopped the video and returning left it off. No real microphone or camera was used.
+- All 60 Mac tests passed with local TLS and plaintext hosts, live archive and signed community checks, a temporary queue, synthetic media and silent playback. The three-person transport test verified six ICE endpoints, muted defaults, synthetic voice and fragmented payload delivery and departure. Set PULSE_ICE_TEST=1 and PULSE_TEST_CLUB_DIR to an empty temporary directory to include this test. The hosted tests also require the operator key and consume quota.
+- Six archive tests passed. The ntfy checks used a simulated HTTP provider. They exercised fixed generic content, a successful request, rate limiting, failed storage writes and preservation of a successful storage receipt. A separate live check published a generic test alert to a disposable random ntfy topic and retrieved the expected message after a short delay. Device lock-screen delivery remains unverified.
+- Both assembled x64 desktop clients passed eight host-side tests each and cross-compiled. Seven tests passed on a host copy of the iOS package without its UIKit launch entry. The signed Android test APK and iOS simulator package launched. The iPhone hardware build is unsigned.
+- The native applications keep calls in a direct peer mesh. Bandwidth and setup events increase with group size. A TURN relay, a large-group media server and built-in OS push registration are absent. Quiet channels may need manual refresh. Phone clients show one incoming video at a time.
+- The online archive and separate web rooms work while the owner’s Mac is off within free quotas. The private profile server requires its own running host.
 
 On a Mac, open Pulse, pick your name and choose **Try a chat**. This works offline. It creates a conversation with a built-in bot visible only to your profile through the app. Other people on the internet cannot reach this Mac through Pulse’s default settings.
 
@@ -19,10 +17,10 @@ On a Mac, open Pulse, pick your name and choose **Try a chat**. This works offli
 | Area | Working in this build | Still needed |
 | --- | --- | --- |
 | Hosting | Local host, certificate-based remote connections, a private Linux service example, offline backup and restore | Public domain, trusted public certificate, managed hosting, replication and failover |
-| Calls | Mac audio, camera and screen paths, adaptive JPEG streaming and single-path echo cancellation | Calls across physical devices, speaker and room testing, mobile calls and congestion tuning |
+| Calls | Native community calls and Mac screen sharing, adaptive JPEG streaming and single-path echo cancellation | Physical device calls, speaker and room testing, cross-network reliability and congestion tuning |
 | Security | Browser authenticator codes, email verification queue, optional shared-key encrypted text between two Macs | Live mail server setup, comprehensive account protection, audited encryption and independent review |
-| Mobile | Android and iOS native text clients, signed test APK, simulator and unsigned iPhone builds | Physical devices, signed Apple provisioning, mobile push and store releases |
-| Desktop | Mac app, Win32 and GTK 3 text chat clients, portable hosts | Native Windows and Linux runtime tests, full client features and distribution signing |
+| Mobile | Native mobile chat, group calls, optional ntfy subscriptions and test packages | Physical devices, signed Apple provisioning, built-in push and store releases |
+| Desktop | Mac app, Win32 and GTK 3 chat and call clients, portable hosts | Native Windows and Linux runtime tests, full client features and distribution signing |
 | Gaming | Opt-in Mac game recognition and floating status window | Live game compatibility checks, exclusive full-screen support, other platforms |
 | Bots | Owner portal, OAuth device authorization, scoped posting and polling for new messages | Additional events, reliable replay across deletions, outbound event delivery, public app review |
 | Operations | Protected metrics, service examples, signed update staging, local load run | Managed alerts, release feed and automatic installation, notarization, sustained internet load testing |

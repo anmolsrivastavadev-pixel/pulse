@@ -1,0 +1,169 @@
+namespace pulse
+
+struct Group {
+    room: str = "", mine: str = "", started: u64 = 0, poll: u64 = 0, rows: u64 = 0
+    links: Vec<Direct> = [], tried: Set<str> = Set.new()
+    mic: Voice = Voice {}, video: Capture = Capture {}
+}
+fn drop_link(mut d: Direct) needs {Ice,AV,AQ} {
+    if d.received != 0 { call_send(d.link,mut d.wire,4,[1]) }
+    release_direct(mut d)
+}
+fn release_group(mut g: Group) needs {Ice,AV,AQ} {
+    voice_stop(mut g.mic); video_stop(mut g.video)
+    for i in 0..g.links.len() { drop_link(mut g.links[i]) }
+    g = Group {}
+}
+fn pause_sharing(mut s: State,mut g: Group) needs {AV,AQ} {
+    voice_stop(mut g.mic); video_stop(mut g.video)
+    s.call.mic = false; s.call.camera = false
+}
+fn leave_group(mut s: State,mut g: Group) needs {Ice,AV,AQ,std.sys.Fs,std.sys.Clock,std.sys.Random} {
+    let id = g.room.clone()
+    let mine = g.mine.clone()
+    release_group(mut g)
+    s.call = CallPanel {}
+    if id != "" && publish_club(mut s,"depart",id,mine) { s.note = "Left group call." }
+}
+fn join_group(mut s: State,mut g: Group,id: str) -> bool needs {std.sys.Fs,std.sys.Clock,std.sys.Random} {
+    if g.room != "" || s.call.status != "" || s.call.incoming != "" || !s.online.club.ready { return false }
+    if id != "" && meeting(s.online,"",seconds()*1000).id != id { s.note = "That invitation expired."; return false }
+    if !publish_club(mut s,if id == "" { "meet" } else { "enter" },id,"") { return false }
+    g.mine = s.online.pending[s.online.pending.len()-1].id.clone()
+    g.room = if id == "" { g.mine.clone() } else { id.clone() }
+    g.started = millis_now()
+    s.call = CallPanel {group:true,name:"Group call",status:"Joining"}
+    true
+}
+fn create_pair(mut s: State,mut d: Direct,m: Meeting,mine: u64,i: u64,internet: bool,offer: Option<ClubEvent>) -> bool needs {Ice,AQ,std.sys.Fs,std.sys.Clock,std.sys.Random} {
+    let x = m.seats[i]
+    d.peer = x.author.clone(); d.label = "${cut(x.name,14)} · ${cut(x.author,8)}"; d.seat_id = x.id.clone()
+    d.seed = std.sys.Random.bytes(32) ?? return false
+    if d.seed.len() != 32 || !start_link(mut d.link,internet) { return false }
+    d.caller = i < mine; d.began = millis_now()
+    if d.caller {
+        let intro = Introduction {meeting:m.id.clone(),from:m.seats[mine].id.clone(),to:x.id.clone(),key:ephemeral(d.seed)}
+        if !publish_club(mut s,"mesh",d.peer,std.json.encode(intro)) { return false }
+        d.offer = s.online.pending[s.online.pending.len()-1].id.clone()
+        return true
+    }
+    let .Some(e) = offer else { return false }
+    d.offer = e.id.clone()
+    call_keys(mut d.wire,d.seed,e.text,d.offer,s.online.club.me,d.peer)
+}
+fn update_members(mut s: State,mut g: Group,now: u64,internet: bool) -> bool needs {Ice,AQ,AV,std.sys.Fs,std.sys.Clock,std.sys.Random} {
+    if !s.online.club.seen.contains(g.mine) { return now < g.started+90000 }
+    let m = meeting(s.online,g.room,seconds()*1000)
+    let mine = seat(m,s.online.club.me)
+    if mine == m.seats.len() || m.seats[mine].id != g.mine { return false }
+    for i in 0..g.links.len() {
+        let other = seat(m,g.links[i].peer)
+        if other == m.seats.len() || m.seats[other].id != g.links[i].seat_id { drop_link(mut g.links[i]) }
+    }
+    g.links.retain { d => d.peer != "" }
+    if now > g.started+195000 { return true }
+    for i in 0..m.seats.len() {
+        let x = m.seats[i]
+        if i == mine || g.tried.contains(x.id) || !permitted(s.online,x.author) { continue }
+        let offer = incoming_pair(s.online,m,mine,i)
+        if i > mine && offer is .None { continue }
+        let _ = g.tried.insert(x.id.clone())
+        let d = Direct {}
+        if create_pair(mut s,mut d,m,mine,i,internet,offer) { g.links.push(move d) }
+        else { release_direct(mut d); s.note = "Could not connect to one participant." }
+    }
+    true
+}
+fn broadcast(mut g: Group,kind: u8,data: [u8]) needs {Ice} {
+    for i in 0..g.links.len() {
+        if g.links[i].received != 0 {
+            let link = g.links[i].link.clone()
+            call_send(link,mut g.links[i].wire,kind,data)
+        }
+    }
+}
+fn group_tick(mut s: State,mut g: Group,now: u64,internet: bool = true) needs {Ice,AV,AQ,std.Unsafe,std.sys.Fs,std.sys.Clock,std.sys.Random} {
+    if s.online.club.board.locked.contains(s.online.channel) || s.online.club.board.muted.contains(s.online.club.me) {
+        leave_group(mut s,mut g); return
+    }
+    if now >= g.poll || g.rows != s.online.club.acts.len() {
+        g.rows = s.online.club.acts.len()
+        if now >= g.poll {
+            g.poll = now+6000
+            if now < g.started+180000 && s.online.pending.is_empty() { s.online.due = 0 }
+        }
+        if !update_members(mut s,mut g,now,internet) { leave_group(mut s,mut g); return }
+    }
+    let names: Vec<str> = []
+    for i in 0..g.links.len() {
+        let fresh = g.links[i].received == 0
+        if !permitted(s.online,g.links[i].peer) || (!fresh && now > g.links[i].received+15000) ||
+            (fresh && !negotiate_call(mut s,mut g.links[i],now)) {
+            drop_link(mut g.links[i]); continue
+        }
+        if g.links[i].sent && g.links[i].remote && connected(g.links[i].link) {
+            if !receive_peer(mut s,mut g.links[i],now) { drop_link(mut g.links[i]); continue }
+        }
+        if g.links[i].received == 0 { continue }
+        if fresh && (s.call.mic || s.call.camera) {
+            pause_sharing(mut s,mut g)
+            s.note = "New participant joined. Check the list before resuming your mic or camera."
+        }
+        names.push(g.links[i].label.clone())
+    }
+    g.links.retain { d => d.peer != "" }
+    s.call.live = !names.is_empty()
+    s.call.members = std.text.join(names,"  •  ")
+    s.call.status = if s.call.live { "${names.len()+1} connected" } else if g.links.is_empty() { "Waiting for others" } else { "Connecting" }
+    if !s.call.live {
+        if s.call.mic || s.call.camera { pause_sharing(mut s,mut g) }
+        if g.links.is_empty() && now > g.started+195000 { leave_group(mut s,mut g) }
+        return
+    }
+    if s.call.mic {
+        let audio = std.bytes.Bytes.new()
+        voice_read(g.mic,mut audio)
+        let sound = audio.view_of().to_vec()
+        for d in g.links { if d.received != 0 && !sound.is_empty() { sound = cancel_echo(d.echo,sound) } }
+        for i in 0..sound.len()/960 { broadcast(mut g,2,sound[i*960..(i+1)*960]) }
+    }
+    if s.call.camera {
+        g.video.level = if names.len() > 2 { 2 } else { 1 }
+        let frame = video_frame(mut g.video,now)
+        if frame != "" { broadcast(mut g,3,std.enc.hex_decode_vec(frame) ?? []) }
+        if now > std.num.max(g.video.last,g.video.started)+6000 {
+            video_stop(mut g.video); s.call.camera = false; s.note = "Camera unavailable. Check camera access."
+        }
+    }
+}
+fn call_event(mut s: State,mut g: Group,mut d: Direct,m: Msg) needs {Ice,AV,AQ,std.Unsafe,std.sys.Fs,std.sys.Clock,std.sys.Random} {
+    if s.online.club.owner == "" { return }
+    if g.room == "" {
+        if m is .Action {op,id:_} && op == "group_call" {
+            let invite = s.call.invite.clone()
+            let _ = join_group(mut s,mut g,invite)
+            return
+        }
+        direct_event(mut s,mut d,m)
+        if m is .CloudTick && d.peer == "" { s.call.invite = meeting(s.online,"",seconds()*1000).id.clone() }
+        return
+    }
+    if m is .CloudTick { group_tick(mut s,mut g,millis_now()); return }
+    if m is .Action {op,id:_} {
+        if op == "hangup" || op == "close" || op == "goto" { leave_group(mut s,mut g); return }
+        if op == "block" || op == "mute" || op == "lock" { g.poll = 0 }
+        if !s.call.live { return }
+        if op == "mic_direct" {
+            if s.call.mic { voice_stop(mut g.mic); s.call.mic = false }
+            else { s.call.mic = voice_start(mut g.mic,true); if !s.call.mic { s.note = "Microphone unavailable." } }
+        }
+        if op == "cam_direct" {
+            if s.call.camera { video_stop(mut g.video); s.call.camera = false }
+            else {
+                s.call.camera = video_setup(mut g.video,false)
+                if !s.call.camera { video_stop(mut g.video); s.note = "Camera unavailable." }
+                else { g.video.started = millis_now() }
+            }
+        }
+    }
+}

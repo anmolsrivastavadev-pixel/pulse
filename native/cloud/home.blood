@@ -30,19 +30,19 @@ fn home() -> Reply {
     </style></head><body><main>
     <nav><div class="brand"><svg width="39" height="34" viewBox="0 0 40 34" aria-hidden="true"><path d="M3 14v6M9 10v14M15 3v28M21 12v10M27 7v20M33 11v12M39 15v4" fill="none" stroke="#ff466b" stroke-linecap="round" stroke-width="3.6"/></svg>Pulse</div>
     <div class="links"><a href="#join">How to join</a><a href="https://github.com/anmolsrivastavadev-pixel/pulse">GitHub ↗</a></div></nav>
-    <section class="hero"><div><div class="eyebrow">OPEN SOURCE &nbsp; / &nbsp; 0.15 PREVIEW</div>
+    <section class="hero"><div><div class="eyebrow">OPEN SOURCE &nbsp; / &nbsp; 0.16 PREVIEW</div>
     <h1>Your group.<br><span>On Pulse.</span></h1>
     <p class="intro">Make plans in channels, reply in threads and catch up on encrypted messages while your friends are offline.</p>
-    <div class="buttons"><a class="button primary" href="https://github.com/anmolsrivastavadev-pixel/pulse/releases/tag/v0.15.0">Download Pulse ↓</a>
+    <div class="buttons"><a class="button primary" href="https://github.com/anmolsrivastavadev-pixel/pulse/releases/tag/v0.16.0">Download Pulse ↓</a>
     <a class="button" href="https://anmolsrivastavadev-pixel.github.io/pulse/">Open Pulse Web ↗</a></div>
-    <p>Mac · Windows · Linux · Android · iOS Simulator</p></div>
+    <p>Mac · Windows · Linux · Android · iOS Simulator · unsigned iPhone build</p></div>
     <aside class="chat" aria-label="Example conversation"><div class="header"><b># &nbsp;game-night</b><span>Example chat</span></div>
     <div class="post"><div class="circle">A</div><div><b>Ari</b><small>7:02 PM</small><p>Friday at eight? I can host.</p><span class="pill">♥ &nbsp; 3</span></div></div>
     <div class="post"><div class="circle blue">J</div><div><b>Jay</b><small>7:06 PM</small><p>I’m in. Save a spot for Leo!</p></div></div>
     <div class="post"><div class="circle">A</div><div><b>Ari</b><small>7:07 PM</small><p>Done. I’ll post the call link here.</p></div></div>
     <div class="foot">Encrypted community · Device signatures</div></aside></section>
     <section id="join" class="grid"><div><small>01 &nbsp; COMMUNITY CODE</small><h2>Join your community</h2>
-    <p>Copy your code. On Mac choose Pulse Online, enter a name and click Paste code. On Windows or Linux paste the code in the top box, enter a name in the message box and select Connect. On Android or the iOS simulator, paste the code, enter a name and tap Join.</p><p>Two Mac users can start a direct voice or video call from the menu on a message. Both need the same channel open.</p></div>
+    <p>Copy your code. On Mac choose Pulse Online, enter a name and click Paste code. On Windows or Linux paste the code in the top box, enter a name in the message box and select Connect. On Android or the iOS simulator, paste the code, enter a name and tap Join.</p><p>For a group call, open the same channel, select Group call and have friends sync and join within three minutes. Turn on your mic or camera when ready. Direct connections share IP addresses. Windows and Linux need GStreamer.</p></div>
     <div><small>02 &nbsp; WEB INVITE</small><h2>Chat or call in a browser</h2>
     <p>Open the full link your friend shared. Enter a nickname, then select Voice or Video to join a call. Web rooms and communities have separate histories.</p></div></section>
     <footer><span>Pulse Blood · Free hosting has usage limits.</span><a href="https://github.com/anmolsrivastavadev-pixel/pulse/blob/main/SECURITY.md">Privacy &amp; security ↗</a></footer>

@@ -1,0 +1,56 @@
+namespace pulse
+
+// A bounded FIFO per ICE agent. The callback holds the SRW lock only for a
+// single copy. juice_destroy joins the worker before end_pipe frees storage.
+struct PipePair { driver: u64 = 0 }
+fn gst_modules() -> (u64,u64) needs {AQ} {
+    let root = "C:/Program Files/gstreamer/1.0/msvc_x86_64/bin"
+    let core = AQ.load(wide("$root/gstreamer-1.0-0.dll"),0,4352)
+    let app = AQ.load(wide("$root/gstapp-1.0-0.dll"),0,4352)
+    (core,app)
+}
+priv extern service AQ {
+    fn load(@ptr path: [u16],file: u64,flags: u32) -> u64 = "LoadLibraryExW"
+    fn sym(lib: u64,name: std.ffi.CStr) -> u64 = "GetProcAddress"
+    fn allocate(count: u64,size: u64) -> u64 = "calloc"
+    fn free(ptr: u64) = "free"
+    fn lock(ptr: u64) = "AcquireSRWLockExclusive"
+    fn unlock(ptr: u64) = "ReleaseSRWLockExclusive"
+    fn copy(dst: u64,src: u64,n: u64) -> u64 = "memcpy"
+    fn take(@ptr mut bytes: [u8],src: u64,n: u64) -> u64 = "memcpy"
+}
+fn open_pipe(mut pair: PipePair) -> bool needs {Ice,AQ} {
+    pair.driver = AQ.allocate(1,24+256*1208)
+    pair.driver != 0
+}
+fn end_pipe(pair: PipePair) needs {AQ} { if pair.driver != 0 { AQ.free(pair.driver) } }
+@c_fn("pulse_peer_rx")
+priv fn on_packet(_agent: u64,data: u64,n: u64,ptr: u64) {
+    provide {AQ,std.Unsafe} {
+        if ptr == 0 || n < 29 || n > 1200 { return }
+        AQ.lock(ptr)
+        defer AQ.unlock(ptr)
+        let head = std.ffi.Ptr.from_raw<u64>(ptr+8).read()
+        let tail = std.ffi.Ptr.from_raw<u64>(ptr+16).read()
+        if tail-head >= 256 { return }
+        let slot = ptr+24+1208*(tail%256)
+        std.ffi.MutPtr.from_raw<u64>(slot).write(n)
+        let _ = AQ.copy(slot+8,data,n)
+        std.ffi.MutPtr.from_raw<u64>(ptr+16).write(tail+1)
+    }
+}
+fn next_packet(pair: PipePair,mut buf: [u8]) -> i64 needs {AQ,std.Unsafe} {
+    let ptr = pair.driver
+    if ptr == 0 { return -1 }
+    AQ.lock(ptr)
+    defer AQ.unlock(ptr)
+    let head = std.ffi.Ptr.from_raw<u64>(ptr+8).read()
+    if head == std.ffi.Ptr.from_raw<u64>(ptr+16).read() { return -1 }
+    let slot = ptr+24+1208*(head%256)
+    let n = std.ffi.Ptr.from_raw<u64>(slot).read()
+    std.ffi.MutPtr.from_raw<u64>(ptr+8).write(head+1)
+    if n > buf.len() || n > 1200 { return -1 }
+    let _ = AQ.take(mut buf,slot+8,n)
+    n.to_i64()
+}
+fn pipe_context(p: PipePair) -> u64 { p.driver }

@@ -6,8 +6,8 @@
 <key>CFBundleName</key><string>Pulse Blood</string>
 <key>CFBundleIdentifier</key><string>chat.pulse.blood.native</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleVersion</key><string>7</string>
-<key>CFBundleShortVersionString</key><string>0.15.0</string>
+<key>CFBundleVersion</key><string>8</string>
+<key>CFBundleShortVersionString</key><string>0.16.0</string>
 <key>LSMinimumSystemVersion</key><string>15.0</string>
 <key>NSCameraUsageDescription</key><string>Share your camera only when you enable video in a Pulse call.</string>
 <key>NSMicrophoneUsageDescription</key><string>Share your voice only when you turn on the microphone.</string>

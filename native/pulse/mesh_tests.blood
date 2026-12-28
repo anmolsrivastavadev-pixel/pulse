@@ -1,0 +1,100 @@
+namespace pulse
+
+fn simulate_archive(mut users: Vec<State>,mut log: Vec<Envelope>) {
+    for s in users {
+        for r in s.online.pending {
+            let row = r.clone()
+            row.cursor = "${log.len()+1}"
+            log.push(move row)
+        }
+    }
+    for i in 0..users.len() {
+        let _ = accept_rows(mut users[i].online,log)
+        rebuild_club(mut users[i].online)
+    }
+}
+test "group roster enforces channel, join lifetime, author and seat on departure" {
+    let a = digest("Ada")
+    let b = digest("Bob")
+    let c = digest("Chris")
+    let x = club_sample(a,"meet","")
+    let y = club_sample(b,"enter","",x.id)
+    let o = Online {club:Club {ready:true,me:x.author.clone(),acts:[x.clone(),y.clone()]}}
+    o.club.acts.push(club_sample(c,"enter","",x.id,"games"))
+    o.club.acts.push(club_sample(c,"depart",y.id,x.id))
+    assert meeting(o,"",x.time).seats.len() == 2
+    assert meeting(o,"",x.time+180001).id == ""
+    assert meeting(o,x.id,x.time+180001).seats.len() == 2
+    o.club.blocked.push(y.author.clone())
+    assert meeting(o,"",x.time).seats.len() == 1
+    o.club.blocked.clear()
+    o.club.acts.push(club_sample(b,"depart",y.id,x.id))
+    assert meeting(o,"",x.time).seats.len() == 1
+    o.club.acts.push(club_sample(a,"depart",x.id,x.id))
+    assert meeting(o,"",x.time).id == ""
+}
+test "native group three members negotiate six endpoints and a departure leaves two connected" {
+    provide {std.sys.Host,Ice,AV,AQ,std.Unsafe} {
+        if (std.sys.Env.var("PULSE_ICE_TEST") ?? "") != "1" { return }
+        let dir = std.sys.Env.var("PULSE_TEST_CLUB_DIR") ?? return
+        let key = digest("simulated room")
+        let owner = device_id(digest("device0"))
+        let users: Vec<State> = []
+        let groups: Vec<Group> = []
+        let log: Vec<Envelope> = []
+        for i in 0..3u64 {
+            let seed = digest("device$i")
+            assert (try std.sys.Fs.make_dir_all("$dir/mesh$i")) is .Ok(_)
+            let club = Club {owner:owner.clone(),me:device_id(seed),seed:move seed,ready:true}
+            users.push(State {path:"$dir/mesh$i/prefs",online:Online {name:"tester$i",secret:key.clone(),club:move club}})
+            groups.push(Group {})
+        }
+        defer { for i in 0..groups.len() { release_group(mut groups[i]) } }
+        assert join_group(mut users[0],mut groups[0],"")
+        simulate_archive(mut users,mut log)
+        let id = groups[0].room.clone()
+        for i in 1..3u64 { assert join_group(mut users[i],mut groups[i],id) }
+        let connected_all = false
+        for _step in 0..240u64 {
+            simulate_archive(mut users,mut log)
+            connected_all = true
+            for i in 0..3u64 {
+                group_tick(mut users[i],mut groups[i],millis_now(),false)
+                if users[i].call.status != "3 connected" { connected_all = false }
+            }
+            if connected_all { break }
+            pause(45)
+        }
+        assert connected_all
+        for i in 0..3u64 {
+            assert groups[i].links.len() == 2 && !users[i].call.mic && !users[i].call.camera
+            assert users[i].online.club.board.posts.is_empty()
+        }
+        // Send one PCM frame and one multi-packet image to two recipients.
+        broadcast(mut groups[0],2,Vec.filled<u8>(960,21))
+        broadcast(mut groups[0],3,Vec.filled<u8>(6420,35))
+        for i in 1..3u64 {
+            let heard = false
+            let saw = false
+            let raw = Vec.filled<u8>(1200,0)
+            for j in 0..groups[i].links.len() {
+                if groups[i].links[j].peer != owner { continue }
+                for _k in 0..80u64 {
+                    let n = AQ.pull(groups[i].links[j].link.pair.app,mut raw.items.slice_mut(0,1200),128)
+                    if n <= 0 { pause(10); continue }
+                    let (kind,bytes) = unpack(mut groups[i].links[j].wire,raw[0..n.to_u64()],false)
+                    if kind == 2 { heard = bytes.len() == 960 && bytes[959] == 21 }
+                    if kind == 3 { saw = bytes.len() == 6420 && bytes[6419] == 35 }
+                    if heard && saw { break }
+                }
+            }
+            assert heard && saw
+        }
+        leave_group(mut users[0],mut groups[0])
+        simulate_archive(mut users,mut log)
+        for i in 1..3u64 {
+            group_tick(mut users[i],mut groups[i],millis_now(),false)
+            assert users[i].call.status == "2 connected" && groups[i].links.len() == 1
+        }
+    }
+}

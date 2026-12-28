@@ -15,6 +15,7 @@ struct ClubPost {
     hearts: Vec<str> = [], likes: Vec<str> = [], fires: Vec<str> = []
 }
 struct Board {
+    push_enabled: bool = false
     channels: Vec<str> = ["general","games","random"], posts: Vec<ClubPost> = []
     mods: Vec<str> = [], muted: Vec<str> = [], locked: Vec<str> = []
     title: str = "My community"
@@ -93,6 +94,11 @@ fn channel_name(t: str) -> bool {
 fn club_admin(b: Board,owner: str,key: str) -> bool { key == owner || b.mods.contains(key) }
 fn apply_event(mut b: Board,owner: str,e: ClubEvent) -> bool {
     let staff = club_admin(b,owner,e.author)
+    if e.op == "push_setting" {
+        if e.author != owner || (e.text != "on" && e.text != "off") { return false }
+        b.push_enabled = e.text == "on"
+        return true
+    }
     if e.op == "mod" || e.op == "mute" {
         if e.author != owner || !hex_token(e.target,64) || e.target == owner { return false }
         if e.op == "mod" { switch_tag(mut b.mods,e.target) } else { switch_tag(mut b.muted,e.target) }
@@ -106,7 +112,12 @@ fn apply_event(mut b: Board,owner: str,e: ClubEvent) -> bool {
     if !b.channels.contains(e.channel) { return false }
     if e.op == "lock" && staff { switch_tag(mut b.locked,e.channel); return true }
     if b.locked.contains(e.channel) && !staff { return false }
-    if e.op == "dial" || e.op == "answer" || e.op == "route" || e.op == "bye" {
+    if e.op == "meet" || e.op == "enter" || e.op == "depart" {
+        if b.locked.contains(e.channel) { return false }
+        if e.op == "meet" { return e.target == "" && e.text == "" }
+        return hex_token(e.target,32) && (if e.op == "enter" { e.text == "" } else { hex_token(e.text,32) })
+    }
+    if e.op == "mesh" || e.op == "dial" || e.op == "answer" || e.op == "route" || e.op == "bye" {
         return hex_token(e.target,64) && e.target != e.author && !b.locked.contains(e.channel) && !b.muted.contains(e.target)
     }
     if e.op == "post" {

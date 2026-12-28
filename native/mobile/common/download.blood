@@ -1,0 +1,98 @@
+namespace pulse
+
+// Keep blocking HTTPS away from the audio pump. One transfer per session,
+// chunked over a private datagram pair with a bounded retry and response size.
+@derive(std.Json)
+struct Upload { secret: str, permit: str, data: str }
+struct Download { fd: i32 = -1, id: str = "", parts: Vec<str> = [], size: u64 = 0, deadline: u64 = 0 }
+fn cancel_download(mut d: Download) needs {Bridge} {
+    if d.fd >= 0 { let _ = Bridge.close(d.fd) }
+    d = Download {}
+}
+fn send_piece(fd: i32,body: str) -> bool needs {Bridge,std.sys.Clock} {
+    for _i in 0..100u64 {
+        if Bridge.put(fd,body,flags()) == body.len().to_i64() { return true }
+        std.sys.Clock.sleep(std.time.millis(5))
+    }
+    false
+}
+fn phone_request(fd: i32) -> u64 needs {Bridge,PhoneNetwork,std.sys.Clock} {
+    defer { let _ = Bridge.close(fd) }
+    let q = std.json.decode<Upload>(pull(fd,24576)) ?? return 1
+    let raw = PhoneNetwork.post(q.secret,q.data,q.permit)
+    let start: u64 = 0
+    if raw.len() > 1048576 { return 1 }
+    while start < raw.len() {
+        let stop = raw.floor_char_boundary(std.num.min(start+12000,raw.len()))
+        if stop <= start || !send_piece(fd,raw[start..stop].clone()) { return 1 }
+        start = stop
+    }
+    let _ = send_piece(fd,".")
+    0
+}
+fn launch_download(mut d: Download,o: Online,send: bool) -> bool needs {Bridge,std.sys.Clock} {
+    if d.fd >= 0 { return false }
+    let p = Pipes {}
+    if !phone_pair(mut p) { return false }
+    let data = if send { pending_batch(o) } else { std.json.encode(Fetch {before:if o.club.before == "" { "0" } else { o.club.before.clone() }}) }
+    let task = Upload {secret:o.secret.clone(),permit:o.club.permit.clone(),data:move data}
+    let t = Worker {}
+    if Bridge.put(p.front,std.json.encode(task),flags()) <= 0 || Bridge.start(mut t,0,Bridge.callback().raw(),p.back.to_u64()+4294967296) != 0 {
+        let _ = Bridge.close(p.front); let _ = Bridge.close(p.back); return false
+    }
+    let _ = Bridge.detach(t.id)
+    d.fd = p.front; d.deadline = millis_now()+20000
+    if send { d.id = o.pending[0].id.clone() }
+    true
+}
+fn phone_rows(mut o: Online,raw: str,path: str) -> bool needs {std.sys.Fs} {
+    if o.club.owner == "" {
+        if !absorb(mut o,raw,false) { return false }
+        if digest(raw) != o.cached {
+            if !save("$path.recent",raw) { return false }
+            o.cached = digest(raw)
+        }
+        return true
+    }
+    let n = o.club.saved.len()
+    if !club_page(mut o,raw) { return false }
+    if o.club.before != "" { return true }
+    if n == o.club.saved.len() { o.idle_reads += 1; return true }
+    o.idle_reads = 0
+    save("$path.recent",std.json.encode(o.club.saved)) && save("$path.pending",std.json.encode(o.pending))
+}
+fn phone_sync(mut c: Client,mut d: Download) needs {Bridge,std.sys.Clock,std.sys.Fs,std.sys.Env} {
+    if d.fd < 0 {
+        if millis_now() < c.remote.due { return }
+        if !launch_download(mut d,c.remote,c.remote.club.before == "" && !c.remote.pending.is_empty()) {
+            c.note = "Cannot start sync."; c.remote.due = millis_now()+30000
+        }
+        return
+    }
+    let raw = ""
+    loop {
+        let part = pull(d.fd,16384)
+        if millis_now() >= d.deadline { break }
+        if part == "" { return }
+        if part == "." { raw = std.text.join(d.parts,""); break }
+        d.size += part.len()
+        if d.size > 1048576 { break }
+        d.parts.push(move part)
+    }
+    let id = d.id.clone()
+    cancel_download(mut d)
+    let path = remote_path(c.remote)
+    let ok = false
+    if id != "" {
+        ok = (std.json.decode<Receipt>(raw) ?? Receipt {saved:0}).saved == 1
+        if ok && c.remote.club.owner == "" && !c.remote.pending.is_empty() && c.remote.pending[0].id == id {
+            let _ = try c.remote.pending.remove(0)
+            ok = save("$path.pending",std.json.encode(c.remote.pending))
+        }
+        if ok && launch_download(mut d,c.remote,false) { return }
+    } else { ok = phone_rows(mut c.remote,raw,path) }
+    if !ok { c.remote.club.before = ""; c.remote.club.pages.clear(); c.remote.status = "Offline · retrying" }
+    c.remote.due = millis_now()+club_delay(c.remote,ok)
+    remote_feed(mut c)
+    c.note = "${c.remote.name}   ·   ${c.remote.status}   ·   ${c.remote.pending.len()} pending"
+}

@@ -1,0 +1,107 @@
+namespace pulse
+
+fn request_device(env: JniEnv,a: JObject,camera: bool) -> bool needs {std.Unsafe,JniCall} fails {JniError} {
+    let cls = find_class(env,"android/app/Activity")?
+    let p = new_string_utf(env,if camera { "android.permission.CAMERA" } else { "android.permission.RECORD_AUDIO" })?.as_object()
+    if call_int_method_a(env,a,get_method_id(env,cls,"checkSelfPermission","(Ljava/lang/String;)I")?,[JValue.from_obj(p)])? == 0 { return true }
+    let permissions = new_object_array(env,1,find_class(env,"java/lang/String")?,p)?
+    invoke(env,a,"android/app/Activity","requestPermissions","([Ljava/lang/String;I)V",[JValue.from_obj(permissions),JValue.from_i32(if camera { 20 } else { 21 })])?
+    put_string(env,get_view(env,a,11)?,"After granting permission, tap again to share.")?
+    false
+}
+fn hide(env: JniEnv,v: JObject,hidden: bool) needs {std.Unsafe,JniCall} fails {JniError} {
+    invoke(env,v,"android/view/View","setVisibility","(I)V",[JValue.from_i32(if hidden { 8 } else { 0 })])?
+}
+fn stop_preview(env: JniEnv,a: JObject) needs {std.Unsafe,JniCall} fails {JniError} {
+    let v = get_view(env,a,23)?
+    let cam = prop(env,v,"android/view/View","getTag","()Ljava/lang/Object;",[])?
+    if !cam.is_null() {
+        invoke(env,cam,"android/hardware/Camera","release","()V",[])?
+        invoke(env,v,"android/view/View","setTag","(Ljava/lang/Object;)V",[JValue.null()])?
+    }
+    hide(env,v,true)?
+}
+fn open_front(env: JniEnv,v: JObject,texture: JObject) needs {std.Unsafe,JniCall} fails {JniError} {
+    let api = find_class(env,"android/hardware/Camera")?
+    let cls = find_class(env,"android/hardware/Camera$$CameraInfo")?
+    let info = new_object_a(env,cls,get_method_id(env,cls,"<init>","()V")?,[])?
+    let count = call_static_int_method_a(env,api,get_static_method_id(env,api,"getNumberOfCameras","()I")?,[])?
+    if count <= 0 { return }
+    for i in 0..count.to_u64() {
+        call_static_void_method_a(env,api,get_static_method_id(env,api,"getCameraInfo","(ILandroid/hardware/Camera$$CameraInfo;)V")?,[JValue.from_i32(i.to_i32()),JValue.from_obj(info)])?
+        if get_int_field(env,info,get_field_id(env,cls,"facing","I")?)? != 1 { continue }
+        let cam = call_static_object_method_a(env,api,get_static_method_id(env,api,"open","(I)Landroid/hardware/Camera;")?,[JValue.from_i32(i.to_i32())])?
+        if cam.is_null() { return }
+        invoke(env,v,"android/view/View","setTag","(Ljava/lang/Object;)V",[JValue.from_obj(cam)])?
+        invoke(env,cam,"android/hardware/Camera","setDisplayOrientation","(I)V",[JValue.from_i32(90)])?
+        invoke(env,cam,"android/hardware/Camera","setPreviewTexture","(Landroid/graphics/SurfaceTexture;)V",[JValue.from_obj(texture)])?
+        invoke(env,cam,"android/hardware/Camera","startPreview","()V",[])?
+        return
+    }
+}
+fn camera_tick(env: JniEnv,a: JObject,fd: i32) needs {std.Unsafe,JniCall,Bridge} fails {JniError} {
+    let v = get_view(env,a,23)?
+    let vis = get_method_id(env,find_class(env,"android/view/View")?,"getVisibility","()I")?
+    if call_int_method_a(env,v,vis,[])? != 0 { return }
+    let texture = prop(env,v,"android/view/TextureView","getSurfaceTexture","()Landroid/graphics/SurfaceTexture;",[])?
+    if texture.is_null() { return }
+    if prop(env,v,"android/view/View","getTag","()Ljava/lang/Object;",[])?.is_null() {
+        open_front(env,v,texture)?
+        return
+    }
+    let bitmap = prop(env,v,"android/view/TextureView","getBitmap","(II)Landroid/graphics/Bitmap;",[JValue.from_i32(240),JValue.from_i32(320)])?
+    if bitmap.is_null() { return }
+    let format = find_class(env,"android/graphics/Bitmap$$CompressFormat")?
+    let jpeg = call_static_object_method_a(env,format,get_static_method_id(env,format,"valueOf","(Ljava/lang/String;)Landroid/graphics/Bitmap$$CompressFormat;")?,[JValue.from_obj(new_string_utf(env,"JPEG")?.as_object())])?
+    let buf = find_class(env,"java/io/ByteArrayOutputStream")?
+    let out = new_object_a(env,buf,get_method_id(env,buf,"<init>","()V")?,[])?
+    let compress = get_method_id(env,find_class(env,"android/graphics/Bitmap")?,"compress","(Landroid/graphics/Bitmap$$CompressFormat;ILjava/io/OutputStream;)Z")?
+    if !call_boolean_method_a(env,bitmap,compress,[JValue.from_obj(jpeg),JValue.from_i32(54),JValue.from_obj(out)])? { return }
+    let bytes = prop(env,out,"java/io/ByteArrayOutputStream","toByteArray","()[B",[])?
+    let array = JByteArray.from_raw(bytes.raw())
+    let size = get_array_length(env,array)?.to_u64()
+    if size == 0 || size > 32000 { return }
+    let raw = Vec.filled<u8>(size,0)
+    get_byte_array_region(env,array,0,mut raw.items.slice_mut(0,size))?
+    let _ = Bridge.put(fd,std.json.encode(Input {action:12,body:std.enc.base64_str(raw,.Standard)}),flags())
+}
+fn render_call(env: JniEnv,a: JObject,d: Display) needs {std.Unsafe,JniCall} fails {JniError} {
+    hide(env,get_view(env,a,21)?,d.call == "")?
+    hide(env,get_view(env,a,22)?,d.call == "")?
+    hide(env,get_view(env,a,8)?,!d.joined_call)?
+    hide(env,get_view(env,a,9)?,!d.joined_call)?
+    caption(env,get_view(env,a,7)?,d.call)?
+    caption(env,get_view(env,a,8)?,if d.mic { "Mute" } else { "Mic on" })?
+    caption(env,get_view(env,a,9)?,if d.camera { "Stop video" } else { "Camera" })?
+    let status = if d.joined_call { "${d.who}  ${d.status}" } else { "Group calls share IP addresses with participants." }
+    put_string(env,get_view(env,a,22)?,status)?
+    if d.topic != "" {
+        let manager = prop(env,a,"android/app/Activity","getSystemService","(Ljava/lang/String;)Ljava/lang/Object;",[JValue.from_obj(new_string_utf(env,"clipboard")?.as_object())])?
+        let cls = find_class(env,"android/content/ClipData")?
+        let plain = get_static_method_id(env,cls,"newPlainText","(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Landroid/content/ClipData;")?
+        let clip = call_static_object_method_a(env,cls,plain,[JValue.from_obj(new_string_utf(env,"Pulse ntfy topic")?.as_object()),JValue.from_obj(new_string_utf(env,d.topic)?.as_object())])?
+        invoke(env,manager,"android/content/ClipboardManager","setPrimaryClip","(Landroid/content/ClipData;)V",[JValue.from_obj(clip)])?
+    }
+    if d.camera { hide(env,get_view(env,a,23)?,false)? } else { stop_preview(env,a)? }
+    let image = get_view(env,a,24)?
+    hide(env,image,d.photo == "")?
+    if d.photo != "" {
+        let raw = std.enc.base64_decode_vec(d.photo,.Standard) ?? return
+        let array = new_byte_array(env,raw.len().to_i32())?
+        set_byte_array_region(env,array,0,raw)?
+        let factory = find_class(env,"android/graphics/BitmapFactory")?
+        let bitmap = call_static_object_method_a(env,factory,get_static_method_id(env,factory,"decodeByteArray","([BII)Landroid/graphics/Bitmap;")?,[JValue.from_obj(array.as_object()),JValue.from_i32(0),JValue.from_i32(raw.len().to_i32())])?
+        invoke(env,image,"android/widget/ImageView","setImageBitmap","(Landroid/graphics/Bitmap;)V",[JValue.from_obj(bitmap)])?
+    }
+}
+@c_fn("pulse_pause")
+pub fn pause_app(activity: u64) {
+    provide {std.Unsafe,Bridge} { provide {JniCall} {
+        let env = JniEnv.from_raw(std.ffi.Ptr.from_raw<u64>(activity+16).read())
+        let a = JObject.from_raw(std.ffi.Ptr.from_raw<u64>(activity+24).read())
+        let fd = std.ffi.Ptr.from_raw<u64>(activity+56).read()
+        if fd != 0 { let _ = Bridge.put((fd-1).to_i32(),std.json.encode(Input {action:13}),flags()) }
+        let _ = try stop_preview(env,a)
+        let _ = try exception_clear(env)
+    } }
+}

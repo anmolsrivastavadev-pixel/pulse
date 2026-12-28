@@ -18,7 +18,7 @@ test "optional live archive round trip in a new disposable room" {
         let secret = std.enc.hex_str(std.sys.Random.bytes(32) ?? [])
         let p = Letter {id:std.enc.hex_str(std.sys.Random.bytes(16) ?? []),name:"Test",channel:"general",time:seconds()*1000,body:"Disposable archive test"}
         let .Some(row) = seal_letter(secret,p,std.sys.Random.bytes(12) ?? []) else { assert false; return }
-        let receipt = history_post(secret,std.json.encode(Batch {op:"append",rows:[row.clone()]}))
+        let receipt = history_post(secret,std.json.encode(LegacyBatch {op:"append",rows:[row.clone()]}))
         assert (std.json.decode<Receipt>(receipt) ?? Receipt {saved:0}).saved == 1
         let raw = history_post(secret,std.json.encode(Fetch {}))
         let .Some(page) = parse_history(raw) else { assert false; return }

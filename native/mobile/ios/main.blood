@@ -1,6 +1,7 @@
 namespace pulse
 
 priv extern service Kit {
+    @c_symbol("pulse_background") fn background_fn() -> std.ffi.CFn<fn(u64,u64,u64)>
     fn bytes(obj: u64,sel: u64,mut data: [u8]) = "objc_msgSend"
     fn two(obj: u64,sel: u64,a: u64,b: u64) -> u64 = "objc_msgSend"
     fn run(argc: i32,argv: u64,principal: u64,delegate: u64) -> i32 = "UIApplicationMain"
@@ -29,7 +30,7 @@ priv extern service Kit {
     fn constraint(obj: u64,sel: u64,anchor: u64,offset: f64) -> u64 = "objc_msgSend"
     fn every(obj: u64,sel: u64,d: f64,target: u64,action: u64,data: u64,repeats: u64) -> u64 = "objc_msgSend"
 }
-fn ns(text: std.ffi.CStr) -> u64 needs {Kit} {
+fn apple_string(text: std.ffi.CStr) -> u64 needs {Kit} {
     Kit.text(Kit.cls(c"NSString"),Kit.sel(c"stringWithUTF8String:"),text)
 }
 @c_fn("pulse_window")

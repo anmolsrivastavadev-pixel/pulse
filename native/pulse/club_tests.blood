@@ -135,3 +135,22 @@ test "quiet community polling backs off and pending delivery takes precedence" {
     o.pending.push(Envelope {id:"",box:""})
     assert club_delay(o,true) == 0 && club_delay(o,false) > 0
 }
+
+test "push is owner opt-in and excludes ICE, replies to calls and device controls" {
+    let owner = digest("owner")
+    let author = digest("author")
+    let secret = digest("pushroom")
+    let o = Online {secret:secret.clone(),club:Club {owner:device_id(owner),me:device_id(author)}}
+    let row = signed_sample(secret,o.club.owner,author,club_sample(author,"post","hi"),"")
+    o.pending.push(row.clone())
+    assert push_topic(o) == "" && !pending_batch(o).contains("\"wake\":true")
+    assert !apply_event(mut o.club.board,o.club.owner,club_sample(author,"push_setting","on"))
+    assert apply_event(mut o.club.board,o.club.owner,club_sample(owner,"push_setting","on"))
+    assert push_topic(o).len() == 38 && pending_batch(o).contains("\"wake\":true")
+    for op in ["mesh","answer","route","depart","push_setting","edit","dial"] {
+        o.pending[0] = signed_sample(secret,o.club.owner,author,club_sample(author,op,"test"),"")
+        assert !pending_batch(o).contains("\"wake\":true")
+    }
+    assert apply_event(mut o.club.board,o.club.owner,club_sample(owner,"push_setting","off"))
+    assert push_topic(o) == ""
+}

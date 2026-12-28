@@ -23,5 +23,5 @@ layer MobileNetwork: PhoneNetwork needs {http.Client} {
 }
 @c_fn("pulse_worker")
 pub fn worker(arg: u64) -> u64 {
-    provide {Bridge,std.sys.Host,http.DnsLookup,http.ClientFetch(http.ClientFetchConfig.default()),MobileNetwork} { run_phone(arg) }
+    provide {std.Unsafe,Ice,AQ,AV,Bridge,std.sys.Host,http.DnsLookup,http.ClientFetch(http.ClientFetchConfig.default()),MobileNetwork} { run_phone(arg) }
 }

@@ -1,0 +1,72 @@
+namespace pulse
+
+const FRAME: u64 = 960
+@repr(C)
+struct PipePair { app: i32 = -1, driver: i32 = -1 }
+@repr(C)
+struct Handle { ptr: u64 = 0 }
+struct Voice { queue: u64 = 0 }
+struct Capture { started: u64 = 0, last: u64 = 0, level: u64 = 0, good: u64 = 0, pending: str = "" }
+
+priv extern service AQ {
+    fn pair(family: i32,kind: i32,proto: i32,mut pair: PipePair) -> i32 = "socketpair"
+    fn close(fd: i32) -> i32 = "close"
+    fn write(fd: i32,addr: u64,n: u64,flags: i32) -> i64 = "send"
+    fn pull(fd: i32,mut data: [u8],flags: i32) -> i64 = "recv"
+}
+priv extern service AV {
+    fn create(mut builder: Handle) -> i32 = "AAudio_createStreamBuilder"
+    fn dispose(builder: u64) -> i32 = "AAudioStreamBuilder_delete"
+    fn direction(builder: u64,direction: i32) = "AAudioStreamBuilder_setDirection"
+    fn channels(builder: u64,channels: i32) = "AAudioStreamBuilder_setChannelCount"
+    fn rate(builder: u64,rate: i32) = "AAudioStreamBuilder_setSampleRate"
+    fn format(builder: u64,format: i32) = "AAudioStreamBuilder_setFormat"
+    fn preset(builder: u64,preset: i32) = "AAudioStreamBuilder_setInputPreset"
+    fn usage(builder: u64,usage: i32) = "AAudioStreamBuilder_setUsage"
+    fn open(builder: u64,mut stream: Handle) -> i32 = "AAudioStreamBuilder_openStream"
+    fn start(stream: u64) -> i32 = "AAudioStream_requestStart"
+    fn close(stream: u64) -> i32 = "AAudioStream_close"
+    fn read(stream: u64,@ptr mut data: [u8],frames: i32,timeout: i64) -> i32 = "AAudioStream_read"
+    fn write(stream: u64,@ptr data: [u8],frames: i32,timeout: i64) -> i32 = "AAudioStream_write"
+}
+fn voice_stop(mut v: Voice) needs {AV} {
+    if v.queue != 0 { let _ = AV.close(v.queue) }
+    v.queue = 0
+}
+fn voice_start(mut v: Voice,input: bool) -> bool needs {AV} {
+    voice_stop(mut v)
+    let builder = Handle {}
+    let stream = Handle {}
+    if AV.create(mut builder) != 0 { return false }
+    defer { let _ = AV.dispose(builder.ptr) }
+    AV.direction(builder.ptr,if input { 1 } else { 0 })
+    AV.channels(builder.ptr,1); AV.rate(builder.ptr,16000); AV.format(builder.ptr,1)
+    if input { AV.preset(builder.ptr,7) } else { AV.usage(builder.ptr,2) }
+    if AV.open(builder.ptr,mut stream) != 0 { return false }
+    v.queue = stream.ptr
+    if AV.start(v.queue) != 0 { voice_stop(mut v); return false }
+    true
+}
+fn voice_read(v: Voice,mut data: std.bytes.Bytes) needs {AV} {
+    if v.queue == 0 { return }
+    let buf = Vec.filled<u8>(960,0)
+    let n = AV.read(v.queue,mut buf.items.slice_mut(0,960),480,12000000)
+    if n > 0 { data.push_bytes(buf) }
+}
+fn voice_play(v: Voice,data: [u8]) needs {AV} {
+    if v.queue != 0 && data.len() == FRAME { let _ = AV.write(v.queue,data,480,0) }
+}
+fn video_setup(mut v: Capture,_screen: bool) -> bool { v = Capture {}; true }
+fn video_stop(mut v: Capture) { v = Capture {} }
+fn camera_sample(mut v: Capture,payload: str) {
+    let raw = std.enc.base64_decode_vec(payload,.Standard) ?? return
+    if raw.len() > 32000 { return }
+    v.pending = std.enc.hex_str(raw)
+}
+fn video_frame(mut v: Capture,now: u64) -> str {
+    if v.pending == "" { return "" }
+    v.last = now
+    let result = ""
+    std.mem.swap(mut result,mut v.pending)
+    move result
+}

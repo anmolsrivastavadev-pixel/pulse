@@ -1,8 +1,8 @@
 # Pulse Blood
 
-**100% Blood application source** · [MIT license](LICENSE) · **v0.15.0 preview**
+**100% Blood application source** · [MIT license](LICENSE) · **v0.16.0 preview**
 
-[Pulse home](https://pulse-blood-cloud.vercel.app/) · [Download the desktop and mobile previews](https://github.com/anmolsrivastavadev-pixel/pulse/releases/tag/v0.15.0) · [Open Pulse Web](https://anmolsrivastavadev-pixel.github.io/pulse/) · [Test results](native/pulse/RELEASE.md) · [Security](SECURITY.md)
+[Pulse home](https://pulse-blood-cloud.vercel.app/) · [Download the desktop and mobile previews](https://github.com/anmolsrivastavadev-pixel/pulse/releases/tag/v0.16.0) · [Open Pulse Web](https://anmolsrivastavadev-pixel.github.io/pulse/) · [Test results](native/pulse/RELEASE.md) · [Security](SECURITY.md)
 
 Pulse is open-source group chat for friends. Community members on desktop and mobile sync encrypted messages through a [Blood server on Vercel](native/cloud). The creator’s computer can be off. The Mac app also includes an independent private server with richer features. Web rooms remain available for browser calls and existing invite links.
 
@@ -15,9 +15,25 @@ Pulse is open-source group chat for friends. Community members on desktop and mo
 5. **Phone testers** can use the [Android ARM64 APK or iOS simulator app](native/mobile). Paste the code, enter a display name and tap **Join**. The iPhone device package needs Apple signing.
 6. On Mac use the arrow beside a message to open its thread. The three-dot menu offers reactions, editing your own messages, hiding posts and role-dependent controls. Search, pins, mentions and notifications are available. Choose **Open call** for browser voice or video and **Copy call link** to invite a friend to that channel’s separate web room.
 
-## Make a call
+## Make a native group call
 
-For a one-to-one call, both friends need the 0.15 Mac app in the same community channel. Open the **…** menu on the other person's post and choose **Call · shares IP**. Ask your friend to refresh the channel if the invitation has not appeared. The invitation expires in 90 seconds. Check the device identifier before accepting. A direct connection shares network addresses with the other participant and uses Google STUN for discovery.
+1. Use the 0.16 preview on Mac, Windows, Linux, Android or iOS. Open the **same unlocked community channel**. The [Windows and Linux clients](native/desktop) need GStreamer for audio and video.
+2. One person selects **Start group call** or **Group call**. Everyone else refreshes and chooses **Join call** within three minutes. On Windows and Linux send `/sync` for a local refresh. A call can continue after the join window closes.
+3. Check the participants, then enable your mic or camera. On Android tap the control again after granting permission. A new participant pauses sharing. Phone video rotates between active senders. Keep Pulse in the foreground. Hang up before switching channels.
+
+Each participant connects directly to each other participant. This reveals IP addresses and increases bandwidth use with group size. Small trusted groups work best. There is no fixed eight-person limit or hosted relay. Some networks block direct connections. The separate web edition has its own calls.
+
+## Get optional push alerts
+
+1. On Mac the community owner selects **Enable ntfy push**. Wait for sync. This is off by default.
+2. Each friend chooses **Copy topic** on Mac, taps **ntfy** on mobile, or sends `/ntfy` on Windows or Linux to display the topic locally.
+3. Subscribe to that exact topic on **ntfy.sh** in the [ntfy app](https://docs.ntfy.sh/subscribe/phone/) or [web app](https://ntfy.sh/app). Allow notifications in ntfy. Never paste a community code or invite into ntfy.
+
+Updated clients request a generic alert for posts and new group calls. Open Pulse and refresh to read the conversation. Anyone with the topic can see or send alerts. The provider can see activity times. [Service limits](https://docs.ntfy.sh/publish/#limitations) apply. Unsubscribe in ntfy to stop receiving alerts. Pulse does not register directly with Apple or Google for push. See [privacy details](SECURITY.md).
+
+## Make a direct Mac call
+
+For a one-to-one call, both friends need the 0.16 Mac app in the same community channel. Open the **…** menu on the other person's post and choose **Call · shares IP**. Ask your friend to refresh the channel if the invitation has not appeared. The invitation expires in 90 seconds. Check the device identifier before accepting. A direct connection shares network addresses with the other participant and uses Google STUN for discovery.
 
 After **Accept**, both participants start with mic and camera off. Select **Turn mic on** or **Turn camera on**. Video appears in a separate window. Hang up before changing channels. If the network blocks direct connections, use **Open call** in the Mac sidebar or **Web call** on mobile. Those controls open the separate browser edition. Native calls have no hosted media relay. See [privacy and limitations](SECURITY.md).
 
@@ -73,13 +89,13 @@ blood build -o Pulse
 ```
 
 - [Mac and server guide](native/pulse/README.md) and [operator guide](native/pulse/OPERATIONS.md)
-- [Windows and Linux text clients](native/desktop) and [portable server build](native/host). Both x64 builds need testing on their target systems.
-- [Android and iOS previews](native/mobile) support native community chat. Calls open Pulse Web.
+- [Windows and Linux clients](native/desktop) and [portable server build](native/host). Both x64 builds need testing on their target systems.
+- [Android and iOS previews](native/mobile) support native community chat and group calls. **Web call** opens Pulse Web separately.
 - [Web edition source and archive service](https://github.com/anmolsrivastavadev-pixel/pulse/tree/web-compat) live separately on the `web-compat` branch. GitHub Pages publishes that branch to keep old links working. That edition uses JavaScript.
 
 ## Source language
 
-The main branch contains Blood application code and platform bindings. There are no JavaScript files, npm packages or embedded browser scripts in the native app. The Mac build links [libjuice](notices/libjuice.md), an external C library for ICE. Pulse also uses system frameworks, the Blood runtime and packages, and platform tools such as curl. The local host renders HTML and CSS. The community archive runs the Blood package in `native/cloud`. The legacy browser archive remains a separate service.
+The main branch contains Blood application code and platform bindings. There are no JavaScript files, npm packages or embedded browser scripts in the native app. Each native chat build links [libjuice](notices/libjuice.md), an external C library for ICE. Pulse also uses system frameworks, the Blood runtime and packages, and platform tools such as curl. The local host renders HTML and CSS. The community archive runs the Blood package in `native/cloud`. The legacy browser archive remains a separate service.
 
 [GitHub Linguist](https://github.com/github-linguist/linguist/blob/main/docs/overrides.md#detectable) cannot label an unregistered language. The [source checker](tools/source-check) counts tracked Blood source, package descriptors and support files, and exits with a failure if it finds an unclassified path. It checks filenames only. Run it from a Git checkout with Blood installed.
 

@@ -12,7 +12,7 @@ struct HistoryPage { rows: Vec<Envelope>, next: Option<str> = .None }
 @derive(std.Json)
 struct Receipt { saved: u64 }
 @derive(std.Json)
-struct Batch { op: str, rows: Vec<Envelope> }
+struct Batch { op: str, rows: Vec<Envelope>, wake: bool = false }
 @derive(std.Json)
 struct Fetch { op: str = "read", before: str = "0" }
 

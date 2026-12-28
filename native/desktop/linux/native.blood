@@ -12,6 +12,8 @@ priv extern service Native {
     fn pack(box: u64,child: u64,expand: i32,fill: i32,padding: u32) = "gtk_box_pack_start"
     fn add(parent: u64,child: u64) = "gtk_container_add"
     fn scroll(x: u64,y: u64) -> u64 = "gtk_scrolled_window_new"
+    fn selectable(widget: u64,flag: i32) = "gtk_label_set_selectable"
+    fn wrap(widget: u64,flag: i32) = "gtk_label_set_line_wrap"
     fn label(text: std.ffi.CStr) -> u64 = "gtk_label_new"
     fn left(widget: u64,value: f32) = "gtk_label_set_xalign"
     fn set(widget: u64,text: std.ffi.CStr) = "gtk_label_set_text"
@@ -34,17 +36,18 @@ fn open_window() -> Option<Window> needs {Native} {
     let frame = Native.window(0)
     let _ = Native.retain(frame)
     Native.title(frame,c"Pulse")
-    Native.size(frame,780,560)
+    Native.size(frame,820,650)
     Native.border(frame,18)
     let layout = Native.box(1,12)
     let top = Native.box(0,8)
     let nav = Native.box(0,8)
     let bottom = Native.box(0,8)
     let scroll = Native.scroll(0,0)
-    let w = Window {frame,heading: Native.label(c"Pulse"),feed: Native.label(c""),compose: Native.entry(),password: Native.entry(),login: Native.button(c"Connect"),back: Native.button(c"Previous"),forward: Native.button(c"Next"),send: Native.button(c"Send"),status: Native.label(c"")}
+    let w = Window {call:Native.button(c"Group call"),mic:Native.button(c"Mic on"),cam:Native.button(c"Video on"),conference:Native.label(c""),frame,heading: Native.label(c"Pulse"),feed: Native.label(c""),compose: Native.entry(),password: Native.entry(),login: Native.button(c"Connect"),back: Native.button(c"Previous"),forward: Native.button(c"Next"),send: Native.button(c"Send"),status: Native.label(c"")}
     Native.mask(w.password,0)
     Native.hint(w.password,c"Invite or profile key")
     Native.hint(w.compose,c"Message or link authenticator code")
+    Native.selectable(w.feed,1); Native.wrap(w.conference,1)
     Native.left(w.feed,0.0); Native.left(w.status,0.0); Native.left(w.heading,0.0)
     Native.add(frame,layout)
     Native.pack(layout,top,0,1,0); Native.pack(top,w.password,1,1,0); Native.pack(top,w.login,0,1,0)
@@ -52,7 +55,11 @@ fn open_window() -> Option<Window> needs {Native} {
     Native.pack(nav,w.back,0,1,0); Native.pack(nav,w.forward,0,1,0)
     Native.add(scroll,w.feed); Native.pack(layout,scroll,1,1,0)
     Native.pack(layout,bottom,0,1,0); Native.pack(bottom,w.compose,1,1,0); Native.pack(bottom,w.send,0,1,0)
-    Native.pack(layout,w.status,0,1,0); Native.show(frame)
+    Native.pack(layout,w.status,0,1,0); let buttons = Native.box(0,8)
+    Native.pack(layout,buttons,0,1,0)
+    Native.pack(buttons,w.call,0,1,0); Native.pack(buttons,w.mic,0,1,0); Native.pack(buttons,w.cam,0,1,0)
+    Native.pack(layout,w.conference,0,1,0)
+    Native.show(frame)
     .Some(move w)
 }
 fn dispose(w: Window) needs {Native} { Native.release(w.frame) }
@@ -78,6 +85,9 @@ fn show_feed(widget: u64,value: str) needs {Native} { put(widget,value) }
 fn events(w: Window) -> u64 needs {Native} {
     while Native.pending() != 0 { let _ = Native.poll(0) }
     if Native.alive(w.frame) == 0 { return 9 }
+    if Native.pressed(w.call) != 0 { Native.reset(w.call,0); return 7 }
+    if Native.pressed(w.mic) != 0 { Native.reset(w.mic,0); return 8 }
+    if Native.pressed(w.cam) != 0 { Native.reset(w.cam,0); return 10 }
     let buttons = [w.login,w.back,w.forward,w.send]
     for i: u64 in 0..4 {
         if Native.pressed(buttons[i]) != 0 { Native.reset(buttons[i],0); return i+1 }

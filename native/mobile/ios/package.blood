@@ -1,11 +1,11 @@
 Package {
     name: "pulse"
-    version: "0.15.0"
+    version: "0.16.0"
     entry: "pulse.main"
     toolchain: "0.0.25"
-    deps: [Dep { name: "tls", source: .Blood, caps: [.Fs] }]
+    deps: [Dep { name: "image", source: .Blood }, Dep { name: "tls", source: .Blood, caps: [.Fs] }]
     ffi: Ffi {
         macos: Link { libs: ["objc"], frameworks: ["Foundation"] }
-        symbols: ["socketpair","setsockopt","send","recv","close","pthread_create","pthread_detach","pulse_worker","objc_*","class_addMethod","class_addProtocol","sel_registerName","UIApplicationMain","pulse_apple_main","pulse_connect","pulse_window","pulse_button","pulse_timer","pulse_disconnect"]
+        symbols: ["juice_*","pulse_peer_rx","AudioQueue*","pulse_input","pulse_output","memset","dispatch_queue_create","dispatch_release","pulse_sample","CMSampleBufferGetImageBuffer","CGMainDisplayID","CGPreflightScreenCaptureAccess","CGRequestScreenCaptureAccess","CVPixelBuffer*","objc_disposeClassPair","pulse_background","socketpair","setsockopt","send","recv","close","pthread_create","pthread_detach","pulse_worker","objc_*","class_addMethod","class_addProtocol","sel_registerName","UIApplicationMain","pulse_apple_main","pulse_connect","pulse_window","pulse_button","pulse_timer","pulse_disconnect"]
     }
 }

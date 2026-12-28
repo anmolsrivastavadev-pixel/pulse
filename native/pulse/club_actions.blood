@@ -10,30 +10,6 @@ fn open_call(mut s: State,copy: bool) needs {ui.desktop.Host,std.sys.Process} {
     if (try ui.desktop.open_url(link)) is .Err(_) { s.note = "Could not open the web call." }
     else { s.note = "Enter a nickname in Pulse Web, then choose Voice or Video." }
 }
-fn publish_club(mut s: State,op: str,target: str,body: str) -> bool needs {std.sys.Random,std.sys.Clock,std.sys.Fs} {
-    if !s.online.club.ready { s.note = "Wait for community history to sync."; return false }
-    let id = std.enc.hex_str(std.sys.Random.bytes(16) ?? [])
-    if id.len() != 32 || body.len() > 3000 { s.note = "Use up to 3000 bytes per message."; return false }
-    let e = ClubEvent {id:move id,author:s.online.club.me.clone(),name:s.online.name.clone(),
-        time:seconds()*1000,op:op.clone(),target:target.clone(),channel:s.online.channel.clone(),text:body.clone()}
-    let next = s.online.club.board.clone()
-    if !apply_event(mut next,s.online.club.owner,e) {
-        s.note = if op == "channel" { "Use a unique name with 1–22 lowercase letters, numbers, - or _." } else { "This action is unavailable. Check the channel and your role." }
-        return false
-    }
-    let .Some(row) = sign_event(s.online.secret,s.online.club.owner,s.online.club.seed,e,std.sys.Random.bytes(12) ?? []) else {
-        s.note = "Could not sign or encrypt this event."; return false
-    }
-    s.online.pending.push(move row)
-    if !cache_outbox(s) {
-        let _ = s.online.pending.pop() ?? return false
-        s.note = "No changes sent. Unable to save the encrypted queue."
-        return false
-    }
-    s.online.club.board = move next
-    s.online.due = 0; s.online.club.selected = ""; s.note = ""
-    true
-}
 fn club_reset(mut s: State) {
     s.online.club.selected = ""; s.online.club.edit = ""; s.online.club.thread = ""
     s.online.club.pins = false; s.online.club.mentions = false; s.query = ""; s.note = ""; s.online.limit = 7
@@ -47,6 +23,17 @@ fn club_action(mut s: State,op: str,i: u64) needs {std.sys.Process,std.sys.Fs,st
         if publish_club(mut s,if editing { "edit" } else { "post" },target,body) {
             s.draft = ""; s.online.club.edit = ""; s.query = ""; s.online.club.pins = false; s.online.club.mentions = false
         }
+        return
+    }
+    if op == "toggle_push" && s.online.club.me == s.online.club.owner {
+        let value = if s.online.club.board.push_enabled { "off" } else { "on" }
+        if publish_club(mut s,"push_setting","",value) { s.note = "Community push alerts $value. Wait for delivery to finish." }
+        return
+    }
+    if op == "copy_topic" {
+        let topic = push_topic(s.online)
+        if topic == "" { return }
+        s.note = if pipe_job("/","/usr/bin/pbcopy",[],topic) { "Topic copied. Subscribe in ntfy. Anyone with this topic can read or send alerts." } else { "Could not copy the topic." }
         return
     }
     if op == "copy_club" {

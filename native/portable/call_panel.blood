@@ -1,0 +1,48 @@
+namespace pulse
+
+enum Msg { Action {op: str, id: u64}, CloudTick }
+fn act(op: str,id: u64 = 0) -> Msg { .Action {op:op.clone(),id} }
+struct State { online: Online = Online {}, note: str = "", path: str = "", call: CallPanel = CallPanel {} }
+struct Conference { g: Group = Group {}, state: State = State {}, rows: u64 = 0, next: u64 = 0 }
+fn cache_outbox(s: State) -> bool needs {std.sys.Fs} { save(s.path,std.json.encode(s.online.pending)) }
+fn call_label(q: Conference) -> str {
+    if q.g.room != "" { return "Hang up" }
+    if q.state.call.invite != "" { "Join call" } else { "Group call" }
+}
+fn step_call(mut c: Client,mut q: Conference,event: u64) needs {std.sys.Env,std.sys.Fs,std.sys.Clock,std.sys.Random,Ice,AV,AQ,std.Unsafe} {
+    if c.remote.club.owner == "" {
+        if q.g.room != "" { release_group(mut q.g) }
+        q.state = State {}; q.next = 0; q.rows = 0
+        return
+    }
+    let now = millis_now()
+    if event == 0 && q.g.room == "" && q.rows == c.remote.club.acts.len() && now < q.next { return }
+    q.state.path = "${remote_path(c.remote)}.pending"
+    std.mem.swap(mut q.state.online,mut c.remote)
+    let dummy = Direct {}
+    if q.g.room == "" {
+        if now >= q.next || q.rows != q.state.online.club.acts.len() {
+            q.state.call.invite = meeting(q.state.online,"",seconds()*1000).id.clone()
+            q.rows = q.state.online.club.acts.len(); q.next = now+1500
+        }
+        if event == 7 {
+            let invite = q.state.call.invite.clone()
+            if !join_group(mut q.state,mut q.g,invite) { q.state.note = "Sync first. Group calls need an unlocked channel." }
+        }
+    } else if event == 1 || event == 2 || event == 3 || event == 7 {
+        leave_group(mut q.state,mut q.g)
+        q.next = 0
+    } else {
+        if event == 8 || event == 10 {
+            call_event(mut q.state,mut q.g,mut dummy,act(if event == 8 { "mic_direct" } else { "cam_direct" }))
+        }
+        group_tick(mut q.state,mut q.g,now)
+    }
+    std.mem.swap(mut q.state.online,mut c.remote)
+    if q.state.note != "" { c.note = q.state.note.clone(); q.state.note = "" }
+}
+fn conference_status(q: Conference) -> str {
+    if q.g.room == "" { return "" }
+    let p = q.state.call
+    "${p.status} · ${p.members}"
+}
