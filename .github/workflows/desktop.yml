@@ -100,6 +100,27 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Missing GStreamer plugin $plugin" }
             Write-Output "Found $plugin"
           }
+          Add-Type -TypeDefinition @'
+          using System;
+          using System.Runtime.InteropServices;
+          public static class VerifyGst {
+              [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+              public static extern IntPtr LoadLibraryExW(string path, IntPtr file, uint flags);
+          }
+          '@
+          foreach ($name in 'gstreamer-1.0-0.dll','gstapp-1.0-0.dll') {
+            foreach ($path in "$bin\$name".Replace('\','/'),"$bin\$name") {
+              $handle = [VerifyGst]::LoadLibraryExW($path, [IntPtr]::Zero, 4352)
+              $err = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
+              if ($handle -eq 0) { Write-Output "Load failure $path error $err"; continue }
+              Write-Output "Loaded $path"
+              $exports = if ($name -like 'gstreamer*') { 'gst_init_check','gst_parse_launch','gst_bin_get_by_name','gst_element_set_state','gst_object_unref','gst_sample_get_buffer','gst_buffer_get_size','gst_buffer_extract','gst_mini_object_unref','gst_buffer_new_allocate','gst_buffer_fill' } else { 'gst_app_sink_try_pull_sample','gst_app_src_push_buffer','gst_app_src_get_current_level_bytes' }
+              foreach ($symbol in $exports) {
+                $address = [IntPtr]::Zero
+                if (-not [System.Runtime.InteropServices.NativeLibrary]::TryGetExport($handle,$symbol,[ref]$address)) { Write-Output "Missing $symbol" }
+              }
+            }
+          }
           $proc = Start-Process .\Pulse-Windows\PulseChat.exe -ArgumentList '--check-media' -NoNewWindow -PassThru
           if (-not $proc.WaitForExit(40000)) { $proc.Kill(); throw 'Media check timed out' }
           if ($proc.ExitCode -ne 0) { throw "Media check exited $($proc.ExitCode)" }
