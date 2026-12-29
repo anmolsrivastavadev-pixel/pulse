@@ -44,7 +44,8 @@ jobs:
           grep -q 'JPEG OK' media.txt
   windows:
     permissions:
-      contents: read
+      # Draft releases are visible only to maintainers. Use the token only in the download step.
+      contents: write
     runs-on: windows-2025
     timeout-minutes: 10
     steps:
