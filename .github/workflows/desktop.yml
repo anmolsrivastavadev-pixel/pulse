@@ -43,18 +43,12 @@ jobs:
           grep -q 'PCM OK' media.txt
           grep -q 'JPEG OK' media.txt
   windows:
-    permissions:
-      # Draft releases are visible only to maintainers. Use the token only in the download step.
-      contents: write
     runs-on: windows-2025
     timeout-minutes: 10
     steps:
       - name: Verify Windows archive
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
-          gh api -H 'Accept: application/octet-stream' repos/anmolsrivastavadev-pixel/pulse/releases/assets/961682344 > windows.zip
-          if ($LASTEXITCODE -ne 0) { throw 'Candidate unavailable' }
+          Invoke-WebRequest -Uri 'https://github.com/anmolsrivastavadev-pixel/pulse/releases/download/v0.17.1/Pulse-Blood-0.17.1-Windows-x64.zip' -OutFile windows.zip
           if ((Get-FileHash windows.zip).Hash -ne '9baf0c8666fcdb2c2099b3d24dec0dabbecbc6dd001e3af2859a84f1c7f4a6a8') { throw 'Archive checksum mismatch' }
           Expand-Archive windows.zip -DestinationPath .
       - name: Start Windows host and check native call buttons
@@ -88,7 +82,7 @@ jobs:
           } finally {
             Stop-Process -Id $client.Id,$server.Id -ErrorAction SilentlyContinue
           }
-      - name: Verify silent audio and video on Windows
+      - name: Install and verify the Windows media runtime
         run: |
           $url = 'https://gstreamer.freedesktop.org/data/pkg/windows/1.28.10/msvc/gstreamer-1.0-msvc-x86_64-1.28.10.exe'
           curl.exe -fsSL --retry 2 --max-time 145 --retry-max-time 180 -o gst.exe $url
@@ -106,32 +100,15 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Missing GStreamer plugin $plugin" }
             Write-Output "Found $plugin"
           }
-      - name: Verify silent audio and video in Pulse
+      - name: Verify silent audio and video in Pulse on Windows
         run: |
           $bin = 'C:\Program Files\gstreamer\1.0\msvc_x86_64\bin'
           $env:Path = "$bin;$env:Path"
           $env:GST_DEBUG = '2'
-          Add-Type -TypeDefinition @'
-          using System;
-          using System.Runtime.InteropServices;
-          public static class VerifyGst {
-              [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
-              public static extern IntPtr LoadLibraryExW(string path, IntPtr file, uint flags);
-          }
-          '@
-          foreach ($name in 'gstreamer-1.0-0.dll','gstapp-1.0-0.dll') {
-            foreach ($path in "$bin\$name".Replace('\','/'),"$bin\$name") {
-              $handle = [VerifyGst]::LoadLibraryExW($path, [IntPtr]::Zero, 4352)
-              $err = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
-              if ($handle -eq 0) { Write-Output "Load failure $path error $err"; continue }
-              Write-Output "Loaded $path"
-              $exports = if ($name -like 'gstreamer*') { 'gst_init_check','gst_parse_launch','gst_bin_get_by_name','gst_element_set_state','gst_object_unref','gst_sample_get_buffer','gst_buffer_get_size','gst_buffer_extract','gst_mini_object_unref','gst_buffer_new_allocate','gst_buffer_fill' } else { 'gst_app_sink_try_pull_sample','gst_app_src_push_buffer','gst_app_src_get_current_level_bytes' }
-              foreach ($symbol in $exports) {
-                $address = [IntPtr]::Zero
-                if (-not [System.Runtime.InteropServices.NativeLibrary]::TryGetExport($handle,$symbol,[ref]$address)) { Write-Output "Missing $symbol" }
-              }
-            }
-          }
-          $proc = Start-Process .\Pulse-Windows\PulseChat.exe -ArgumentList '--check-media' -NoNewWindow -PassThru
+          $proc = Start-Process .\Pulse-Windows\PulseChat.exe -ArgumentList '--check-media' -NoNewWindow -RedirectStandardOutput media.txt -PassThru
           if (-not $proc.WaitForExit(40000)) { $proc.Kill(); throw 'Media check timed out' }
+          $proc.WaitForExit()
+          $result = Get-Content -Raw media.txt
+          Write-Output $result
           if ($proc.ExitCode -ne 0) { throw "Media check exited $($proc.ExitCode)" }
+          if ($result -notmatch 'PCM OK' -or $result -notmatch 'JPEG OK') { throw 'Missing round-trip diagnostics' }
