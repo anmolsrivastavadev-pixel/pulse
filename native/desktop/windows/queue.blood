@@ -4,9 +4,10 @@ namespace pulse
 // single copy. juice_destroy joins the worker before end_pipe frees storage.
 struct PipePair { driver: u64 = 0 }
 fn gst_modules() -> (u64,u64) needs {AQ} {
-    let root = "C:/Program Files/gstreamer/1.0/msvc_x86_64/bin"
-    let core = AQ.load(wide("$root/gstreamer-1.0-0.dll"),0,4352)
-    let app = AQ.load(wide("$root/gstapp-1.0-0.dll"),0,4352)
+    // Restrict dependency loading to the installed runtime and default DLL directories.
+    let root = "C:\\Program Files\\gstreamer\\1.0\\msvc_x86_64\\bin"
+    let core = AQ.load(wide("$root\\gstreamer-1.0-0.dll"),0,4352)
+    let app = AQ.load(wide("$root\\gstapp-1.0-0.dll"),0,4352)
     (core,app)
 }
 priv extern service AQ {

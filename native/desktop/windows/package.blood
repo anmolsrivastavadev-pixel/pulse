@@ -1,6 +1,6 @@
 Package {
     name: "pulse"
-    version: "0.17.0"
+    version: "0.17.1"
     entry: "pulse.main"
     toolchain: "0.0.25"
     ffi: Ffi {

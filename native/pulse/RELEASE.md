@@ -1,4 +1,10 @@
-# Pulse Blood 0.17.0 · Release checks
+# Pulse Blood 0.17 · Release checks
+
+## Windows 0.17.1
+
+The [0.17.0 Windows diagnostic](https://github.com/anmolsrivastavadev-pixel/pulse/actions/runs/52414058050) reproduced Windows error 126 for both GStreamer DLLs. The same loader accepted both libraries when given native Windows paths. [Windows 0.17.1](https://github.com/anmolsrivastavadev-pixel/pulse/releases/tag/v0.17.1) uses those paths and reports missing core and app libraries separately. All 12 staged client tests passed. Other platforms remain on 0.17.0.
+
+The [Windows Server 2025 and Ubuntu 24.04 checks](https://github.com/anmolsrivastavadev-pixel/pulse/actions/runs/52414683369) verified archive checksums, native windows and local host health. On both systems, `--check-media` returned the same 960 bytes of PCM it received at 16 kHz, then encoded and decoded a 320 × 240 JPEG to 230,400 bytes of RGB. Windows used GStreamer 1.28.10. The checks used synthetic sources and memory buffers. They did not exercise real devices or make a network call.
 
 ## Native alerts and portable community tools
 
@@ -6,7 +12,7 @@
 - An isolated live test opened the built-in WebSocket listener on a new topic. A signed post sent through the production archive triggered the listener. The receiving test client refreshed, verified and decrypted the post, produced one generic notification and suppressed it on replay. The test used no existing friends or conversations.
 - The Windows and Linux staging packages each passed 12 tests on the build Mac. Shared tests cover search, filtering, ambiguous IDs, blocking, permission checks, opt-in state and fixed notification text.
 - On an Android 15 emulator a disposable room received a new signed post. A QA build with the invite prefilled displayed the Android system permission prompt, toggled alerts and showed a generic system notification after foreground refresh. Tapping the notification returned to chat and `/help` opened the command list. Background sync reported offline during the test. The separate release APK launched and passed signature and alignment checks.
-- The iOS staging package passed ten host tests and the updated simulator app launched. Hardware signing, device permissions, sound, lock screen and suspended delivery still need real-device verification.
+- The iOS staging package passed ten host tests. In the iOS 27 simulator a separate test build requested permission, connected to a disposable ntfy topic and displayed the native **Group call started** banner for a simulated call. An automated UI check switched alerts on and back off. The published simulator package passed signature verification and opened the ordinary invite screen. There was no remote APNs delivery test. The iPhone package is unsigned.
 - Native clients can surface notifications while running. An active subscription connects directly to ntfy.sh. Providers can see activity metadata. No APNs or FCM registration is configured for the public service. An operating system can suspend or terminate mobile apps and interrupt live alerts.
 - For a local test, use the [Mac build instructions](../../README.md#get-the-code). To also exercise the real notification service, set PULSE_LIVE_ALERT_TEST=1 when running the tests. This publishes one generic message on a new disposable topic.
 
@@ -32,7 +38,7 @@ On a Mac, open Pulse, pick your name and choose **Try a chat**. This works offli
 | Calls | Native community calls and Mac screen sharing, adaptive JPEG streaming and single-path echo cancellation | Physical device calls, speaker and room testing, cross-network reliability and congestion tuning |
 | Security | Browser authenticator codes, email verification queue, optional shared-key encrypted text between two Macs | Live mail server setup, comprehensive account protection, audited encryption and independent review |
 | Mobile | Native mobile chat, group calls, notification controls, live subscriptions and test packages | Physical devices, signed Apple provisioning, reliable closed-app push and store releases |
-| Desktop | Mac app, Win32 and GTK 3 chat and call clients, portable hosts | Cross-platform media and chat testing on Windows and Linux, full client features and distribution signing |
+| Desktop | Mac app, Win32 and GTK 3 chat and call clients, portable hosts | Live calls with real devices on Windows and Linux, full client features and distribution signing |
 | Gaming | Opt-in Mac game recognition and floating status window | Live game compatibility checks, exclusive full-screen support, other platforms |
 | Bots | Owner portal, OAuth device authorization, scoped posting and polling for new messages | Additional events, reliable replay across deletions, outbound event delivery, public app review |
 | Operations | Protected metrics, service examples, signed update staging, local load run | Managed alerts, release feed and automatic installation, notarization, sustained internet load testing |

@@ -1,6 +1,6 @@
-# Pulse Blood desktop preview · 0.17.0
+# Pulse Blood desktop preview · Windows 0.17.1 and Linux 0.17.0
 
-The Windows and Linux x64 archives contain a chat window and an optional private host. The binaries were cross-compiled on a Mac. The 0.16 archives passed [startup checks on Windows Server 2025 and Ubuntu 24.04](https://github.com/anmolsrivastavadev-pixel/pulse/actions/runs/52410172690). These checks cover the windows and local host health. Camera, microphone and speaker operation remain unverified on both platforms. Linux requires GTK 3, glibc 2.34+ and /usr/bin/curl. Windows uses the system curl at C:/Windows/System32/curl.exe.
+The Windows and Linux x64 archives contain a chat window and an optional private host. The binaries were cross-compiled on a Mac. See the [release checks](https://github.com/anmolsrivastavadev-pixel/pulse/blob/main/native/pulse/RELEASE.md) for platform test results. Camera, microphone and speaker operation remain unverified on both platforms. Linux requires GTK 3, glibc 2.34+ and /usr/bin/curl. Windows uses the system curl at C:/Windows/System32/curl.exe.
 
 ## Join a community over the internet
 
@@ -29,7 +29,19 @@ Windows uses the system notification area. On Linux, install `libnotify.so.4` (p
 
 Everyone opens the same unlocked community channel. Select **Group call** to start. Others can refresh and select **Join call** for three minutes. Connecting shares IP addresses. Mic and video start off. Check who is present before turning them on and again when someone joins. Use headphones. Hang up before switching channels.
 
-Install GStreamer 1.20 or later with its app library, base, good and bad plugins, audio and camera sources and output drivers. Linux loads `libgstreamer-1.0.so.0` and `libgstapp-1.0.so.0`. The Windows build looks for the full MSVC x64 runtime under `C:\Program Files\gstreamer\1.0\msvc_x86_64\bin`. Chat can run without GStreamer. The clients have been cross-compiled. Playback and capture on these systems still need verification.
+Install GStreamer 1.20 or later with its app library, base, good and bad plugins, audio and camera sources and output drivers. Linux loads `libgstreamer-1.0.so.0` and `libgstapp-1.0.so.0`. The Windows build looks for the full MSVC x64 runtime under `C:\Program Files\gstreamer\1.0\msvc_x86_64\bin`. Chat can run without GStreamer.
+
+On Windows, install the [MSVC x64 GStreamer runtime](https://gstreamer.freedesktop.org/download/) for all users. Include the plugins, add its bin folder to PATH and reopen Pulse and PowerShell. Run the following from the extracted folder.
+
+~~~powershell
+$bin = 'C:\Program Files\gstreamer\1.0\msvc_x86_64\bin'
+$env:Path = "$bin;$env:Path"
+& "$bin\gst-inspect-1.0.exe" --exists audiobuffersplit
+if ($LASTEXITCODE -ne 0) { throw 'Install the GStreamer bad plugins package' }
+.\PulseChat.exe --check-media
+~~~
+
+Exit code 19 means Pulse could not load the GStreamer core DLL. Exit code 20 means the app library could not be loaded. Check for a complete MSVC x64 installation under Program Files.
 
 To check your setup, run `./pulse-chat --check-media` on Linux or `.\PulseChat.exe --check-media` in PowerShell. This diagnostic uses synthetic audio and video with in-memory output. Success prints **PCM OK** after a 960-byte round trip and **JPEG OK** after encoding and decoding a 320 × 240 test frame. It never opens a camera, microphone, speaker or community. Device permissions and actual network calls need separate testing.
 

@@ -1,8 +1,8 @@
 # Pulse Blood
 
-**100% Blood application source** · [MIT license](LICENSE) · **v0.17.0 preview**
+**100% Blood application source** · [MIT license](LICENSE) · **v0.17 preview**
 
-[Pulse home](https://pulse-blood-cloud.vercel.app/) · [Download the desktop and mobile previews](https://github.com/anmolsrivastavadev-pixel/pulse/releases/tag/v0.17.0) · [Open Pulse Web](https://anmolsrivastavadev-pixel.github.io/pulse/) · [Test results](native/pulse/RELEASE.md) · [Security](SECURITY.md)
+[Pulse home](https://pulse-blood-cloud.vercel.app/) · [Windows 0.17.1](https://github.com/anmolsrivastavadev-pixel/pulse/releases/tag/v0.17.1) · [Mac, Linux and mobile 0.17.0](https://github.com/anmolsrivastavadev-pixel/pulse/releases/tag/v0.17.0) · [Open Pulse Web](https://anmolsrivastavadev-pixel.github.io/pulse/) · [Test results](native/pulse/RELEASE.md) · [Security](SECURITY.md)
 
 Pulse is open-source group chat for friends. Community members on desktop and mobile sync encrypted messages through a [Blood server on Vercel](native/cloud). The creator’s computer can be off. The Mac app also includes an independent private server with richer features. Web rooms remain available for browser calls and existing invite links.
 
@@ -17,7 +17,7 @@ Pulse is open-source group chat for friends. Community members on desktop and mo
 
 ## Make a native group call
 
-1. Use the 0.17 preview on Mac, Windows, Linux, Android or iOS. Open the **same unlocked community channel**. The [Windows and Linux clients](native/desktop) need GStreamer for audio and video.
+1. Use the 0.17 preview on Mac, Windows, Linux, Android or iOS. Open the **same unlocked community channel**. The [Windows and Linux clients](native/desktop) need GStreamer for audio and video. On Windows use 0.17.1 to load the media libraries correctly.
 2. One person selects **Start group call** or **Group call**. Everyone else refreshes and chooses **Join call** within three minutes. On Windows and Linux send `/sync` for a local refresh. A call can continue after the join window closes.
 3. Check the participants, then enable your mic or camera. On Android tap the control again after granting permission. A new participant pauses sharing. Phone video rotates between active senders. Keep Pulse in the foreground. Hang up before switching channels.
 
