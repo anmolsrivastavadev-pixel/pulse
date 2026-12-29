@@ -91,6 +91,15 @@ jobs:
           if ($setup.ExitCode -ne 0) { throw "Installer exited $($setup.ExitCode)" }
           $bin = 'C:\Program Files\gstreamer\1.0\msvc_x86_64\bin'
           Get-ChildItem $bin -Filter 'gst*0.dll' | Where-Object { $_.Name -match 'gstapp|gstreamer' }
+          # The runner shell was started before the installer updated PATH.
+          $env:Path = "$bin;$env:Path"
+          $env:GST_DEBUG = '2'
+          & "$bin\gst-inspect-1.0.exe" --version
+          foreach ($plugin in 'audiobuffersplit','appsink','appsrc','videotestsrc','jpegenc','jpegdec') {
+            & "$bin\gst-inspect-1.0.exe" --exists $plugin
+            if ($LASTEXITCODE -ne 0) { throw "Missing GStreamer plugin $plugin" }
+            Write-Output "Found $plugin"
+          }
           $proc = Start-Process .\Pulse-Windows\PulseChat.exe -ArgumentList '--check-media' -NoNewWindow -PassThru
           if (-not $proc.WaitForExit(40000)) { $proc.Kill(); throw 'Media check timed out' }
           if ($proc.ExitCode -ne 0) { throw "Media check exited $($proc.ExitCode)" }
