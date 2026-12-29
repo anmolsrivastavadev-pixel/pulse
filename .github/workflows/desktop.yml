@@ -43,13 +43,18 @@ jobs:
           grep -q 'PCM OK' media.txt
           grep -q 'JPEG OK' media.txt
   windows:
+    permissions:
+      contents: read
     runs-on: windows-2025
     timeout-minutes: 10
     steps:
       - name: Verify Windows archive
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          Invoke-WebRequest -Uri "$env:BASE-Windows-x64.zip" -OutFile windows.zip
-          if ((Get-FileHash windows.zip).Hash -ne '2cbf9c6ab39d9c33812d4baa6d340c5c8c202702324e39e397b97d518346ae49') { throw 'Archive checksum mismatch' }
+          gh api -H 'Accept: application/octet-stream' repos/anmolsrivastavadev-pixel/pulse/releases/assets/961682344 > windows.zip
+          if ($LASTEXITCODE -ne 0) { throw 'Candidate unavailable' }
+          if ((Get-FileHash windows.zip).Hash -ne '9baf0c8666fcdb2c2099b3d24dec0dabbecbc6dd001e3af2859a84f1c7f4a6a8') { throw 'Archive checksum mismatch' }
           Expand-Archive windows.zip -DestinationPath .
       - name: Start Windows host and check native call buttons
         shell: powershell
@@ -85,7 +90,7 @@ jobs:
       - name: Verify silent audio and video on Windows
         run: |
           $url = 'https://gstreamer.freedesktop.org/data/pkg/windows/1.28.10/msvc/gstreamer-1.0-msvc-x86_64-1.28.10.exe'
-          curl.exe -fsSL --retry 3 -o gst.exe $url
+          curl.exe -fsSL --retry 2 --max-time 145 --retry-max-time 180 -o gst.exe $url
           if ((Get-FileHash gst.exe).Hash -ne '7c43ad886d746267f818e84aeaddafca1f7d41099a35ef0762b7bef181d3df11') { throw 'GStreamer checksum mismatch' }
           $setup = Start-Process .\gst.exe -ArgumentList '/ALLUSERS /VERYSILENT /NORESTART /TYPE=runtime /SUPPRESSMSGBOXES' -PassThru -Wait
           if ($setup.ExitCode -ne 0) { throw "Installer exited $($setup.ExitCode)" }
@@ -100,6 +105,11 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Missing GStreamer plugin $plugin" }
             Write-Output "Found $plugin"
           }
+      - name: Verify silent audio and video in Pulse
+        run: |
+          $bin = 'C:\Program Files\gstreamer\1.0\msvc_x86_64\bin'
+          $env:Path = "$bin;$env:Path"
+          $env:GST_DEBUG = '2'
           Add-Type -TypeDefinition @'
           using System;
           using System.Runtime.InteropServices;
